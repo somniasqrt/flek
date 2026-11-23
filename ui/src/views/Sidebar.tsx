@@ -1,11 +1,11 @@
 import { markSidebarPaint } from "../dev/performance";
 import { createEffect, createMemo, createSignal, For, on, Show, type JSX } from "solid-js";
-import { t, locale } from "../i18n/index";
+import { t, plural, locale } from "../i18n/index";
 import { settings } from "../stores/settings";
 import { sortDms } from "../models/settings-model";
 import type { Conversation } from "../api";
 import { isContextKey, menuTarget, type ConversationMenuTarget } from "../components/ConversationMenu";
-import { hasUnread } from "../models/conversation-model";
+import { hasUnread, sidebarBadge } from "../models/conversation-model";
 import Avatar from "../components/Avatar";
 import CustomStatus from "../components/CustomStatus";
 import { presenceOf, statuses } from "../stores/presence-store";
@@ -95,8 +95,18 @@ export default function Sidebar(props: {
             {(id) => <CustomStatus status={statuses()[id()]} />}
           </Show>
         </span>
-        <Show when={hasUnread(p.c) && (p.c.kind === "im" || p.c.kind === "mpim")}>
-          <span class="badge">{p.c.unread}</span>
+        <Show when={sidebarBadge(p.c)}>
+          {(n) => (
+            <span
+              class="badge"
+              aria-label={plural(
+                p.c.kind === "im" || p.c.kind === "mpim" ? "unread" : "mentions",
+                n(),
+              )}
+            >
+              {n()}
+            </span>
+          )}
         </Show>
       </button>
     </li>

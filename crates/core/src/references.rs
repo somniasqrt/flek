@@ -21,7 +21,7 @@ pub fn kind(kind: &str) -> &str {
 
 #[derive(Debug)]
 pub enum Resolution {
-    Found(ConversationRow),
+    Found(Box<ConversationRow>),
     NotFound,
     Ambiguous(Vec<Candidate>),
 }
@@ -29,7 +29,7 @@ pub enum Resolution {
 impl Resolution {
     pub fn required(self, query: &str) -> Result<ConversationRow> {
         match self {
-            Self::Found(c) => Ok(c),
+            Self::Found(c) => Ok(*c),
             Self::NotFound => Err(conversation_not_found(query)),
             Self::Ambiguous(candidates) => Err(Error::Ambiguous { candidates }),
         }
@@ -72,7 +72,7 @@ pub fn resolve(conn: &Connection, team: &str, query: &str, mode: Match) -> Resul
                 CASE
             WHEN json_valid(u.raw_json) THEN json_extract(u.raw_json, '$.profile.email') END, c.last_read,
                 c.starred, c.notification, COALESCE(json_extract(c.raw_json, '$.is_general'), 0),
-                c.is_member, c.notification_explicit
+                c.is_member, c.notification_explicit, c.mention_count
             FROM conversations c
             LEFT JOIN users u ON u.id = c.dm_user_id
             WHERE c.team_id = ?1
@@ -98,6 +98,7 @@ pub fn resolve(conn: &Connection, team: &str, query: &str, mode: Match) -> Resul
             topic: r.get(4)?,
             messages: r.get(5)?,
             unread: r.get(6)?,
+            mentions: r.get(20)?,
             latest_ts: r.get(7)?,
             dm_user_id: r.get(8)?,
         };
@@ -144,7 +145,9 @@ pub fn resolve(conn: &Connection, team: &str, query: &str, mode: Match) -> Resul
     }
     Ok(match found.len() {
         0 => Resolution::NotFound,
-        1 if best <= 2 || mode == Match::AllowPrefix => Resolution::Found(found.remove(0)),
+        1 if best <= 2 || mode == Match::AllowPrefix => {
+            Resolution::Found(Box::new(found.remove(0)))
+        }
         _ => Resolution::Ambiguous(
             found
                 .into_iter()

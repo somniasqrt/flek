@@ -19,6 +19,18 @@ export function hasUnread(c: { unread: number | null; notification?: string }) {
   return c.notification !== "muted" && (c.unread ?? 0) > 0;
 }
 
+export function sidebarBadge(c: {
+  kind: string;
+  unread: number | null;
+  mentions: number | null;
+  notification?: string;
+}): number | null {
+  if (c.kind === "im" || c.kind === "mpim") {
+    return hasUnread(c) ? c.unread : null;
+  }
+  return (c.mentions ?? 0) > 0 ? c.mentions : null;
+}
+
 export function conversationStarLabel(c: { kind: string; starred?: boolean }) {
   const channel = c.kind === "public_channel" || c.kind === "private_channel";
   return channel

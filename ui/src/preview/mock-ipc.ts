@@ -207,6 +207,7 @@ mockIPC(
             topic: null,
             messages: 0,
             unread: 0,
+            mentions: 0,
             latest_ts: null,
             dm_user_id: uid,
             notification: "all",
@@ -232,6 +233,7 @@ mockIPC(
             topic: null,
             messages: 0,
             unread: 0,
+            mentions: 0,
             latest_ts: null,
             dm_user_id: null,
             notification: "all",
@@ -389,7 +391,7 @@ mockIPC(
           if (existing) destination = existing.id;
           else {
             const id = `D${destination}`;
-            conversations.push({ ...conversations[0], id, kind: "im", label: people[destination] ?? destination, topic: null, unread: 0, last_read: null, latest_ts: null });
+            conversations.push({ ...conversations[0], id, kind: "im", label: people[destination] ?? destination, topic: null, unread: 0, mentions: 0, last_read: null, latest_ts: null });
             destination = id;
           }
         }
@@ -410,6 +412,7 @@ mockIPC(
         if (c && (!c.last_read || String(a.ts) > c.last_read)) {
           c.last_read = String(a.ts);
           c.unread = 0;
+          c.mentions = 0;
           for (const row of activityRows) {
             if (row.conversation_id === c.id && row.event_ts <= c.last_read) row.unread = false;
           }

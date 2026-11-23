@@ -6,6 +6,7 @@ import {
   conversationMenuPosition,
   conversationStarLabel,
   hasUnread,
+  sidebarBadge,
 } from "./conversation-model.ts";
 
 test("New divider uses the opening marker and crosses day/page boundaries", () => {
@@ -30,6 +31,20 @@ test("muted conversations never contribute unread badges", () => {
   assert.equal(hasUnread({ unread: 4, notification: "muted" }), false);
   assert.equal(hasUnread({ unread: 4, notification: "mentions" }), true);
   assert.equal(hasUnread({ unread: null }), false);
+});
+
+test("sidebarBadge shows unreads for DMs and mentions for channels (including muted)", () => {
+  assert.equal(sidebarBadge({ kind: "im", unread: 3, mentions: 0 }), 3);
+  assert.equal(sidebarBadge({ kind: "mpim", unread: 2, mentions: 1 }), 2);
+  assert.equal(sidebarBadge({ kind: "im", unread: 3, mentions: 1, notification: "muted" }), null);
+  assert.equal(sidebarBadge({ kind: "public_channel", unread: 5, mentions: 2 }), 2);
+  assert.equal(
+    sidebarBadge({ kind: "private_channel", unread: 0, mentions: 1, notification: "muted" }),
+    1,
+  );
+  assert.equal(sidebarBadge({ kind: "public_channel", unread: 5, mentions: 0 }), null);
+  assert.equal(sidebarBadge({ kind: "public_channel", unread: null, mentions: null }), null);
+  assert.equal(sidebarBadge({ kind: "im", unread: null, mentions: null }), null);
 });
 
 test("header star label names channels and other conversations", () => {

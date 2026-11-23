@@ -20,6 +20,7 @@ const conv = (
   topic: null,
   messages: 0,
   unread: 0,
+  mentions: 0,
   latest_ts: null,
   dm_user_id: null,
   ...c,

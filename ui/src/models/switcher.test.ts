@@ -11,6 +11,7 @@ const conv = (id: string, label: string, extra: Partial<Conversation> = {}): Con
   topic: null,
   messages: 0,
   unread: 0,
+  mentions: 0,
   latest_ts: null,
   dm_user_id: null,
   ...extra,

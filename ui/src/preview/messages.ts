@@ -16,6 +16,7 @@ export const conversations: Conversation[] = [
     topic: "Announcements",
     messages: 6,
     unread: 2,
+    mentions: 2,
     latest_ts: "1762600000.000000",
     dm_user_id: null,
   },
@@ -27,6 +28,7 @@ export const conversations: Conversation[] = [
     topic: null,
     messages: 0,
     unread: 0,
+    mentions: 1,
     latest_ts: null,
     dm_user_id: null,
   },
@@ -38,6 +40,7 @@ export const conversations: Conversation[] = [
     topic: null,
     messages: 1,
     unread: 1,
+    mentions: 0,
     latest_ts: "1762600500.000000",
     dm_user_id: "U1",
   },
@@ -415,5 +418,5 @@ export const bigMessages = Array.from({ length: 10_000 }, (_, i) => msg(now - (1
   `Synthetic message ${i + 1}. ` + "Variable row height. ".repeat(i % 7),
   i % 200 === 0 ? { files: [file({ id: `FBIG${i}`, name: "image.png", mimetype: "image/png", can_open: true, local_path: "/synthetic/image.png", width: 640, height: 100 + i % 600 })] } : {},
 ));
-conversations.push({ ...conversations[0], id: "CBIG", label: "timeline-10000", messages: bigMessages.length, unread: 0, latest_ts: bigMessages.at(-1)!.ts });
+conversations.push({ ...conversations[0], id: "CBIG", label: "timeline-10000", messages: bigMessages.length, unread: 0, mentions: 0, latest_ts: bigMessages.at(-1)!.ts });
 messages.sort((a, b) => a.ts.localeCompare(b.ts));

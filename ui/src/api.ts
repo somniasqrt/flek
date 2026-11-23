@@ -60,6 +60,7 @@ export type Conversation = {
   topic: string | null;
   messages: number;
   unread: number | null;
+  mentions: number | null;
   latest_ts: string | null;
   /// The other person of a DM, for their avatar.
   dm_user_id: string | null;

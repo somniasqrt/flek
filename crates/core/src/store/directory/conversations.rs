@@ -201,6 +201,8 @@ pub struct ConversationRow {
     /// Top-level messages from others after Slack's read marker; `None`
     /// when the marker is unknown.
     pub unread: Option<i64>,
+    /// Unread mentions of the signed-in user; `None` when the marker is unknown.
+    pub mentions: Option<i64>,
     /// Newest stored message, for ordering by activity.
     pub latest_ts: Option<String>,
     /// The other person of a DM, for their avatar.
@@ -223,7 +225,8 @@ pub fn list_conversations_including(
             SELECT id, kind, COALESCE(label, name, id), is_archived, topic, message_count, CASE
             WHEN notification = 'muted' THEN 0
             ELSE unread_count END, latest_ts, dm_user_id, last_read, starred, notification,
-                COALESCE(json_extract(raw_json, '$.is_general'), 0), is_member, notification_explicit
+                COALESCE(json_extract(raw_json, '$.is_general'), 0), is_member, notification_explicit,
+                mention_count
             FROM conversations
             WHERE team_id = ?1
             AND (?2
@@ -252,6 +255,7 @@ pub fn list_conversations_including(
                 topic: r.get(4)?,
                 messages: r.get(5)?,
                 unread: r.get(6)?,
+                mentions: r.get(15)?,
                 latest_ts: r.get(7)?,
                 dm_user_id: r.get(8)?,
             })
@@ -267,7 +271,7 @@ pub fn find_conversation(
     query: &str,
 ) -> Result<Option<ConversationRow>> {
     match crate::references::resolve(conn, team_id, query, crate::references::Match::AllowPrefix)? {
-        crate::references::Resolution::Found(c) => Ok(Some(c)),
+        crate::references::Resolution::Found(c) => Ok(Some(*c)),
         crate::references::Resolution::NotFound => Ok(None),
         crate::references::Resolution::Ambiguous(candidates) => {
             Err(crate::Error::Ambiguous { candidates })
