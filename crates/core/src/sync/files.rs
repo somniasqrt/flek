@@ -1,13 +1,19 @@
 //! Fill the local file cache.
 
-use std::path::Path;
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use tokio::sync::{broadcast, watch};
 use tokio::time::Instant;
 
 use crate::api::Client;
 use crate::store::{files as file_store, Store};
+use crate::sync::live::{Bus, Change};
 use crate::{files, Result};
+
+/// Batching window for live file downloads triggered by incoming messages.
+pub const LIVE_FILES_DEBOUNCE: Duration = Duration::from_secs(1);
 
 /// Token bucket: up to `capacity` requests at once, then one per `refill`.
 /// Like a person opening a few files in a row, never a flood.
@@ -61,6 +67,71 @@ pub struct FileStats {
     pub previews: usize,
 }
 
+/// Downloads one file or preview, recording cache paths or failures in SQLite.
+/// Returns `true` when bytes were newly fetched or the stored path changed.
+#[allow(clippy::too_many_arguments)]
+async fn fetch_one(
+    client: &Client,
+    store: &Store,
+    cache_dir: &Path,
+    max_size: Option<i64>,
+    bucket: &mut TokenBucket,
+    retrying: &HashSet<(String, bool)>,
+    f: &file_store::PendingDownload,
+    preview: bool,
+    stats: &mut FileStats,
+) -> Result<bool> {
+    let target = if preview {
+        files::preview_path(cache_dir, &f.id)
+    } else {
+        files::cache_path(cache_dir, &f.id, f.name.as_deref())
+    };
+    if !target.is_file() {
+        bucket.acquire().await;
+    }
+    let result = if preview {
+        files::fetch_preview(client, cache_dir, f, max_size).await
+    } else {
+        files::fetch_bounded(client, cache_dir, f, max_size).await
+    };
+    match result {
+        Ok((path, fresh)) => {
+            match (fresh, preview) {
+                (true, true) => stats.previews += 1,
+                (true, false) => stats.downloaded += 1,
+                (false, false) => stats.cached += 1,
+                (false, true) => {}
+            }
+            let path = path.to_string_lossy().into_owned();
+            let path_changed = f.local_path.as_deref() != Some(path.as_str());
+            if fresh || path_changed || retrying.contains(&(f.id.clone(), preview)) {
+                let id = f.id.clone();
+                store
+                    .call(move |c| {
+                        if preview {
+                            file_store::set_preview_path(c, &id, &path)
+                        } else {
+                            file_store::set_local_path(c, &id, &path)
+                        }
+                    })
+                    .await?;
+            }
+            Ok(fresh || path_changed)
+        }
+        Err(e) if e.is_auth_error() => Err(e),
+        Err(e) => {
+            stats.failed += 1;
+            let id = f.id.clone();
+            let permanent = files::permanent_file_failure(&e);
+            store
+                .call(move |c| file_store::record_failure(c, &id, preview, permanent))
+                .await?;
+            tracing::warn!(file = %f.id, preview, error = %e, "file download failed");
+            Ok(false)
+        }
+    }
+}
+
 /// Downloads every Slack-hosted, visible file up to `max_size` bytes that is
 /// not in the cache yet, then the previews Slack rendered for files (always
 /// small), one at a time and paced by [`TokenBucket::for_files`]. One failure
@@ -94,58 +165,198 @@ pub async fn download_files(
     let mut stats = FileStats::default();
     let mut bucket = TokenBucket::for_files();
     for (i, (f, preview)) in items.enumerate() {
-        let target = if preview {
-            files::preview_path(cache_dir, &f.id)
-        } else {
-            files::cache_path(cache_dir, &f.id, f.name.as_deref())
-        };
-        if !target.is_file() {
-            bucket.acquire().await;
-        }
-        let result = if preview {
-            files::fetch_preview(client, cache_dir, &f, max_size).await
-        } else {
-            files::fetch_bounded(client, cache_dir, &f, max_size).await
-        };
-        match result {
-            Ok((path, fresh)) => {
-                match (fresh, preview) {
-                    (true, true) => stats.previews += 1,
-                    (true, false) => stats.downloaded += 1,
-                    (false, false) => stats.cached += 1,
-                    (false, true) => {}
-                }
-                let path = path.to_string_lossy().into_owned();
-                if fresh
-                    || f.local_path.as_deref() != Some(path.as_str())
-                    || retrying.contains(&(f.id.clone(), preview))
-                {
-                    let id = f.id.clone();
-                    store
-                        .call(move |c| {
-                            if preview {
-                                file_store::set_preview_path(c, &id, &path)
-                            } else {
-                                file_store::set_local_path(c, &id, &path)
-                            }
-                        })
-                        .await?;
-                }
-            }
-            Err(e) if e.is_auth_error() => return Err(e),
-            Err(e) => {
-                stats.failed += 1;
-                let id = f.id.clone();
-                let permanent = files::permanent_file_failure(&e);
-                store
-                    .call(move |c| file_store::record_failure(c, &id, preview, permanent))
-                    .await?;
-                tracing::warn!(file = %f.id, preview, error = %e, "file download failed");
-            }
-        }
+        fetch_one(
+            client,
+            store,
+            cache_dir,
+            max_size,
+            &mut bucket,
+            &retrying,
+            &f,
+            preview,
+            &mut stats,
+        )
+        .await?;
         progress(i + 1, total);
     }
     Ok(stats)
+}
+
+/// Downloads eligible files and previews attached to `keys` (`(conversation_id, ts)`),
+/// paced by `bucket`. Returns download stats and the deduplicated message keys whose
+/// cached file or preview path actually changed.
+pub async fn download_files_for_messages(
+    client: &Client,
+    store: &Store,
+    cache_dir: &Path,
+    max_size: Option<i64>,
+    keys: &[(String, String)],
+    bucket: &mut TokenBucket,
+) -> Result<(FileStats, Vec<(String, String)>)> {
+    if keys.is_empty() || max_size == Some(0) {
+        return Ok((FileStats::default(), Vec::new()));
+    }
+    let owned_keys = keys.to_vec();
+    let (files_list, previews, retrying) = store
+        .read(move |c| {
+            let files_list = file_store::downloadable_for_messages(c, &owned_keys, max_size)?;
+            let previews = file_store::previews_to_fetch_for_messages(c, &owned_keys)?;
+            let retrying = if files_list.is_empty() && previews.is_empty() {
+                HashSet::new()
+            } else {
+                file_store::retrying(c)?
+            };
+            Ok((files_list, previews, retrying))
+        })
+        .await?;
+    if files_list.is_empty() && previews.is_empty() {
+        return Ok((FileStats::default(), Vec::new()));
+    }
+    files::prepare_cache(cache_dir)?;
+
+    struct GroupedItem {
+        file: file_store::PendingDownload,
+        preview: bool,
+        owners: Vec<(String, String)>,
+    }
+    let mut grouped: Vec<GroupedItem> = Vec::new();
+    let mut index: HashMap<(String, bool), usize> = HashMap::new();
+    for (preview, list) in [(false, files_list), (true, previews)] {
+        for (conv, ts, file) in list {
+            let key = (file.id.clone(), preview);
+            if let Some(&pos) = index.get(&key) {
+                grouped[pos].owners.push((conv, ts));
+            } else {
+                index.insert(key, grouped.len());
+                grouped.push(GroupedItem {
+                    file,
+                    preview,
+                    owners: vec![(conv, ts)],
+                });
+            }
+        }
+    }
+
+    let mut stats = FileStats::default();
+    let mut changed = BTreeSet::new();
+    for item in grouped {
+        if fetch_one(
+            client,
+            store,
+            cache_dir,
+            max_size,
+            bucket,
+            &retrying,
+            &item.file,
+            item.preview,
+            &mut stats,
+        )
+        .await?
+        {
+            changed.extend(item.owners);
+        }
+    }
+    Ok((stats, changed.into_iter().collect()))
+}
+
+/// Watches `events` for `Change::Message` updates, batches them over `debounce`,
+/// downloads newly arrived eligible files and previews, and re-emits
+/// `Change::Message` only for messages whose cache paths changed.
+///
+/// Stops on `shutdown`, bus closure, or an auth error (the follow loop handles
+/// auth recovery separately).
+pub async fn fetch_live_files<F>(
+    client: &Client,
+    store: &Store,
+    bus: &Bus,
+    mut events: broadcast::Receiver<Change>,
+    debounce: Duration,
+    mut files_config: F,
+    mut shutdown: watch::Receiver<bool>,
+) where
+    F: FnMut() -> Option<(PathBuf, Option<i64>)>,
+{
+    let mut bucket = TokenBucket::for_files();
+    let mut pending: BTreeSet<(String, String)> = BTreeSet::new();
+    let timer = tokio::time::sleep(Duration::ZERO);
+    tokio::pin!(timer);
+    let mut armed = false;
+
+    loop {
+        if *shutdown.borrow() {
+            return;
+        }
+        tokio::select! {
+            biased;
+            _ = wait_shutdown(&mut shutdown) => return,
+            _ = &mut timer, if armed => {
+                armed = false;
+                let batch: Vec<_> = std::mem::take(&mut pending).into_iter().collect();
+                if batch.is_empty() {
+                    continue;
+                }
+                let Some((cache_dir, max_size)) = files_config() else {
+                    continue;
+                };
+                if max_size == Some(0) {
+                    continue;
+                }
+                let outcome = tokio::select! {
+                    biased;
+                    _ = wait_shutdown(&mut shutdown) => return,
+                    res = download_files_for_messages(
+                        client,
+                        store,
+                        &cache_dir,
+                        max_size,
+                        &batch,
+                        &mut bucket,
+                    ) => res,
+                };
+                match outcome {
+                    Ok((_, changed)) => {
+                        for (conversation_id, ts) in changed {
+                            let _ = bus.send(Change::Message { conversation_id, ts });
+                        }
+                    }
+                    Err(e) if e.is_auth_error() => {
+                        tracing::warn!(error = %e, "live file fetcher stopped on auth error");
+                        return;
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "live file download failed");
+                    }
+                }
+            }
+            msg = events.recv() => {
+                match msg {
+                    Ok(Change::Message { conversation_id, ts }) => {
+                        pending.insert((conversation_id, ts));
+                        if !armed {
+                            timer.as_mut().reset(Instant::now() + debounce);
+                            armed = true;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(broadcast::error::RecvError::Lagged(skipped)) => {
+                        tracing::debug!(skipped, "live file fetcher lagged behind bus");
+                    }
+                    Err(broadcast::error::RecvError::Closed) => return,
+                }
+            }
+        }
+    }
+}
+
+async fn wait_shutdown(shutdown: &mut watch::Receiver<bool>) {
+    loop {
+        if *shutdown.borrow() {
+            return;
+        }
+        if shutdown.changed().await.is_err() {
+            return;
+        }
+    }
 }
 
 /// Link-preview images to fetch in one pass at most.
@@ -399,5 +610,122 @@ mod tests {
             b.acquire().await;
         }
         assert_eq!(t.elapsed(), Duration::ZERO);
+    }
+
+    #[tokio::test]
+    async fn live_fetcher_reemits_once_on_cache_path_update_and_stops_on_shutdown() {
+        let store = Store::open_in_memory().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let cache = dir.path().join("cache");
+        let cached = files::cache_path(&cache, "F1", Some("shot.png"));
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        std::fs::write(&cached, b"\x89PNG").unwrap();
+        store
+            .with_conn(|c| {
+                c.execute_batch(
+                    "INSERT INTO teams (id, name) VALUES ('T1', 'Team');
+                     INSERT INTO conversations (id, team_id, kind, name)
+                       VALUES ('C1', 'T1', 'public_channel', 'general');
+                     INSERT INTO messages (conversation_id, ts, text, raw_json)
+                       VALUES ('C1', '1.000000', 'shot', '{}');
+                     INSERT INTO files (id, name, mimetype, size, url_private_download, raw_json)
+                       VALUES ('F1', 'shot.png', 'image/png', 4, 'https://files.slack.com/F1', '{}');
+                     INSERT INTO message_files (conversation_id, ts, file_id)
+                       VALUES ('C1', '1.000000', 'F1');",
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let client = Client::with_base_url(
+            crate::Secret::new("xoxc-fake"),
+            crate::Secret::new("xoxd-fake"),
+            "https://slack.com/api",
+        )
+        .unwrap();
+        let bus = crate::sync::live::bus();
+        let rx = bus.subscribe();
+        let mut observer = bus.subscribe();
+        let (stop_tx, stop_rx) = watch::channel(false);
+
+        let cache_for_cfg = cache.clone();
+        let fetcher = fetch_live_files(
+            &client,
+            &store,
+            &bus,
+            rx,
+            Duration::from_millis(20),
+            move || Some((cache_for_cfg.clone(), Some(1024))),
+            stop_rx,
+        );
+        let driver = async {
+            bus.send(Change::Message {
+                conversation_id: "C1".into(),
+                ts: "1.000000".into(),
+            })
+            .unwrap();
+            let mut hits = 0;
+            while hits < 2 {
+                if let Change::Message {
+                    conversation_id,
+                    ts,
+                } = observer.recv().await.unwrap()
+                {
+                    if conversation_id == "C1" && ts == "1.000000" {
+                        hits += 1;
+                    }
+                }
+            }
+            let local: Option<String> = store
+                .with_read(|c| {
+                    Ok(
+                        c.query_row("SELECT local_path FROM files WHERE id = 'F1'", [], |r| {
+                            r.get(0)
+                        })?,
+                    )
+                })
+                .unwrap();
+            assert_eq!(local.as_deref(), Some(cached.to_string_lossy().as_ref()));
+            // Must not loop after DB local_path matches the cached file.
+            let extra = tokio::time::timeout(Duration::from_millis(120), observer.recv()).await;
+            assert!(
+                extra.is_err(),
+                "unexpected looped Change::Message: {extra:?}"
+            );
+            stop_tx.send(true).unwrap();
+        };
+        tokio::time::timeout(Duration::from_secs(3), async {
+            tokio::join!(fetcher, driver);
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn copy_into_cache_writes_atomically_with_private_permissions() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("staged.bin");
+        std::fs::write(&source, b"payload-bytes").unwrap();
+        let cache = dir.path().join("cache");
+        let dest = files::cache_path(&cache, "F1", Some("shot.png"));
+        files::copy_into_cache(&cache, &source, &dest)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"payload-bytes");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&dest).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        // Does not leave any stray temp files behind and does not overwrite an existing file.
+        assert_eq!(
+            std::fs::read_dir(dest.parent().unwrap()).unwrap().count(),
+            1
+        );
+        std::fs::write(&source, b"different").unwrap();
+        files::copy_into_cache(&cache, &source, &dest)
+            .await
+            .unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"payload-bytes");
     }
 }

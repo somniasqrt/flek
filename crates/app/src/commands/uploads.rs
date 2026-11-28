@@ -107,11 +107,15 @@ pub async fn send_upload(
     if let Some(receipt) = slot.receipt.lock().map_err(text)?.clone() {
         return Ok(receipt);
     }
+    let cache = flek_core::files::default_cache_dir()
+        .ok()
+        .map(|dir| (dir, state.settings().max_file_bytes));
     let uploaded = upload
         .send(
             &client,
             &state.store,
             destination,
+            cache.as_ref().map(|(dir, max)| (dir.as_path(), *max)),
             slot.cancel.subscribe(),
             Arc::new(move |p| {
                 let _ = on_progress.send(p);

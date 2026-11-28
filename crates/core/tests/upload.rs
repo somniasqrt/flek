@@ -139,7 +139,7 @@ async fn send(
     store: &Store,
     d: Destination,
 ) -> Result<Uploaded, Error> {
-    upload.send(client, store, d, never(), quiet()).await
+    upload.send(client, store, d, None, never(), quiet()).await
 }
 
 #[tokio::test]
@@ -163,6 +163,7 @@ async fn three_step_flow_sends_no_session_credentials_to_the_upload_host() {
             &client(&server),
             &store,
             destination("a <!channel> note & more", Some("1700000000.000001")),
+            None,
             never(),
             Arc::new(move |p| sink.lock().unwrap().push(p)),
         )
@@ -458,6 +459,7 @@ async fn cancellation_before_start_makes_no_request() {
             &client(&server),
             &store(),
             destination("", None),
+            None,
             rx,
             quiet(),
         )
@@ -489,6 +491,7 @@ async fn cancellation_interrupts_a_slow_transfer_and_never_completes() {
             &client(&server),
             &store(),
             destination("", None),
+            None,
             rx,
             quiet(),
         )
@@ -689,4 +692,141 @@ async fn debug_output_of_upload_state_hides_the_ticket_url() {
         .unwrap();
     assert_eq!(t.file_id, FILE_ID);
     assert!(!format!("{t:?}").contains("ticket-secret"));
+}
+
+#[tokio::test]
+async fn upload_seeds_local_cache_when_enabled_and_within_cap() {
+    async fn mount_upload(server: &MockServer, with_history: bool) {
+        let upload = upload_url(server);
+        ticket(server, &upload).await;
+        Mock::given(method("POST"))
+            .and(path("/upload/v1/ticket-secret"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(server)
+            .await;
+        complete_ok(server).await;
+        if with_history {
+            history_with_share(server, None).await;
+        } else {
+            history_empty(server).await;
+        }
+    }
+
+    let local_path_of = |store: &Store| -> Option<String> {
+        store
+            .with_read(|c| {
+                use rusqlite::OptionalExtension;
+                Ok(c.query_row(
+                    "SELECT local_path FROM files WHERE id = ?1",
+                    [FILE_ID],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .flatten())
+            })
+            .unwrap()
+    };
+
+    // 1. Cache enabled and file fits within cap -> seeded directly from snapshot.
+    {
+        let server = MockServer::start().await;
+        mount_upload(&server, true).await;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let store = store();
+        let mut upload = Upload::from_path(&file(&dir)).await.unwrap();
+        let done = upload
+            .send(
+                &client(&server),
+                &store,
+                destination("hi", None),
+                Some((cache.path(), Some(1024))),
+                never(),
+                quiet(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(done.ts.as_deref(), Some(TS));
+        let recorded = local_path_of(&store).expect("uploaded file must be seeded in cache");
+        let expected = flek_core::files::cache_path(cache.path(), FILE_ID, Some("report.txt"));
+        assert_eq!(std::path::Path::new(&recorded), expected);
+        assert!(flek_core::files::inside_cache(cache.path(), &expected).is_some());
+        assert_eq!(std::fs::read(&expected).unwrap(), BYTES);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&expected).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+    }
+
+    // 2. cache = None -> no local_path recorded.
+    {
+        let server = MockServer::start().await;
+        mount_upload(&server, true).await;
+        let dir = tempfile::tempdir().unwrap();
+        let store = store();
+        let mut upload = Upload::from_path(&file(&dir)).await.unwrap();
+        let done = upload
+            .send(
+                &client(&server),
+                &store,
+                destination("hi", None),
+                None,
+                never(),
+                quiet(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(done.ts.as_deref(), Some(TS));
+        assert_eq!(local_path_of(&store), None);
+    }
+
+    // 3. Cap smaller than file or cap == 0 -> no local_path recorded.
+    for cap in [Some(BYTES.len() as i64 - 1), Some(0)] {
+        let server = MockServer::start().await;
+        mount_upload(&server, true).await;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let store = store();
+        let mut upload = Upload::from_path(&file(&dir)).await.unwrap();
+        let done = upload
+            .send(
+                &client(&server),
+                &store,
+                destination("hi", None),
+                Some((cache.path(), cap)),
+                never(),
+                quiet(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(done.ts.as_deref(), Some(TS));
+        assert_eq!(local_path_of(&store), None, "cap {cap:?}");
+        assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 0);
+    }
+
+    // 4. Message not found yet (ts is None) -> skip copy without failing upload.
+    {
+        let server = MockServer::start().await;
+        mount_upload(&server, false).await;
+        let dir = tempfile::tempdir().unwrap();
+        let cache = tempfile::tempdir().unwrap();
+        let store = store();
+        let mut upload = Upload::from_path(&file(&dir)).await.unwrap();
+        let done = upload
+            .send(
+                &client(&server),
+                &store,
+                destination("hi", None),
+                Some((cache.path(), None)),
+                never(),
+                quiet(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(done.ts, None);
+        assert_eq!(local_path_of(&store), None);
+        assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 0);
+    }
 }

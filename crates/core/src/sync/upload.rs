@@ -172,11 +172,16 @@ impl Upload {
 
     /// Cancellation interrupts ticket/rate-limit/byte work. Once completion
     /// starts it is allowed to settle, because the file may already be shared.
+    /// When `cache` is `Some((cache_dir, max_bytes))` and the shared message is
+    /// stored, seeds the local file cache from the staged snapshot without a
+    /// network download.
+    #[allow(clippy::too_many_arguments)]
     pub async fn send(
         &mut self,
         client: &Client,
         store: &Store,
         destination: Destination,
+        cache: Option<(&Path, Option<i64>)>,
         mut cancel: watch::Receiver<bool>,
         progress: Progress,
     ) -> Result<Uploaded> {
@@ -324,6 +329,17 @@ impl Upload {
             .await
             .ok()
             .flatten();
+        if ts.is_some() {
+            if let Some((cache_dir, max_bytes)) = cache {
+                if let Err(error) = self.seed_cache(store, &file_id, cache_dir, max_bytes).await {
+                    tracing::warn!(
+                        file = %file_id,
+                        error = %error,
+                        "failed to seed uploaded file into cache"
+                    );
+                }
+            }
+        }
         let change = Some(Change::History {
             conversation_id: destination.conversation_id.clone(),
         });
@@ -335,6 +351,54 @@ impl Upload {
             ts,
             change,
         })
+    }
+
+    async fn seed_cache(
+        &self,
+        store: &Store,
+        file_id: &str,
+        cache_dir: &Path,
+        max_bytes: Option<i64>,
+    ) -> Result<()> {
+        if max_bytes.is_some_and(|cap| cap <= 0 || self.length > cap as u64) {
+            return Ok(());
+        }
+        let id = file_id.to_owned();
+        let row: Option<(Option<String>, Option<String>, bool, bool)> = store
+            .read(move |c| {
+                Ok(c.query_row(
+                    "
+                        SELECT name, local_path, hidden_by_limit, deleted
+                        FROM files
+                        WHERE id = ?1
+                    ",
+                    [id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+                )
+                .optional()?)
+            })
+            .await?;
+        let Some((name, local_path, hidden, deleted)) = row else {
+            return Ok(());
+        };
+        if hidden || deleted {
+            return Ok(());
+        }
+        if local_path
+            .as_deref()
+            .is_some_and(|p| Path::new(p).is_file())
+        {
+            return Ok(());
+        }
+        let dest = crate::files::cache_path(cache_dir, file_id, name.as_deref());
+        crate::files::copy_into_cache(cache_dir, self.snapshot.path(), &dest).await?;
+        let id = file_id.to_owned();
+        let dest_str = dest.to_string_lossy().into_owned();
+        store
+            .call(move |c| crate::store::files::set_local_path(c, &id, &dest_str))
+            .await?;
+        tracing::debug!(file = %file_id, name = ?name, "seeded uploaded file into cache");
+        Ok(())
     }
 }
 

@@ -937,6 +937,7 @@ impl PreparedUpload {
                         comment: self.upload.comment.clone(),
                         blocks: None,
                     },
+                    None,
                     cancel,
                     progress,
                 )

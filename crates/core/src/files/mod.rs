@@ -265,6 +265,41 @@ async fn store_image_response(resp: reqwest::Response, dest: &Path) -> Result<()
     Ok(())
 }
 
+fn prepare_atomic_target(dest: &Path) -> Result<(tokio::fs::File, tempfile::TempPath)> {
+    let dir = dest
+        .parent()
+        .ok_or_else(|| Error::File("destination has no parent".into()))?;
+    crate::private_fs::dir(dir)?;
+    let temp = tempfile::NamedTempFile::new_in(dir)?;
+    crate::private_fs::mode(temp.path(), 0o600)?;
+    let (file, path) = temp.into_parts();
+    Ok((tokio::fs::File::from_std(file), path))
+}
+
+async fn finish_atomic_target(
+    mut out: tokio::fs::File,
+    path: tempfile::TempPath,
+    dest: &Path,
+) -> Result<()> {
+    tokio::io::AsyncWriteExt::flush(&mut out).await?;
+    drop(out);
+    quarantine(&path)?;
+    path.persist(dest).map_err(|e| Error::Io(e.error))?;
+    Ok(())
+}
+
+/// Copies a local file into the cache atomically with 0600 permissions.
+pub(crate) async fn copy_into_cache(cache_dir: &Path, source: &Path, dest: &Path) -> Result<()> {
+    prepare_cache(cache_dir)?;
+    if dest.is_file() {
+        return Ok(());
+    }
+    let (mut out, path) = prepare_atomic_target(dest)?;
+    let mut input = tokio::fs::File::open(source).await?;
+    tokio::io::copy(&mut input, &mut out).await?;
+    finish_atomic_target(out, path, dest).await
+}
+
 /// Bounded, atomic, private writes. TempPath removes partial data on errors and cancellation.
 pub(crate) async fn write_response(
     mut resp: reqwest::Response,
@@ -280,14 +315,7 @@ pub(crate) async fn write_response(
             "download exceeds byte limit (Content-Length)".into(),
         ));
     }
-    let dir = dest
-        .parent()
-        .ok_or_else(|| Error::File("destination has no parent".into()))?;
-    crate::private_fs::dir(dir)?;
-    let temp = tempfile::NamedTempFile::new_in(dir)?;
-    crate::private_fs::mode(temp.path(), 0o600)?;
-    let (file, path) = temp.into_parts();
-    let mut out = tokio::fs::File::from_std(file);
+    let (mut out, path) = prepare_atomic_target(dest)?;
     let mut written = 0u64;
     while let Some(chunk) = resp.chunk().await? {
         let next = written.saturating_add(chunk.len() as u64);
@@ -299,10 +327,7 @@ pub(crate) async fn write_response(
         tokio::io::AsyncWriteExt::write_all(&mut out, &chunk).await?;
         written = next;
     }
-    tokio::io::AsyncWriteExt::flush(&mut out).await?;
-    drop(out);
-    quarantine(&path)?;
-    path.persist(dest).map_err(|e| Error::Io(e.error))?;
+    finish_atomic_target(out, path, dest).await?;
     Ok(written)
 }
 

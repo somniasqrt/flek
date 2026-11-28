@@ -26,7 +26,7 @@ use crate::api::{AuthTest, Client};
 use crate::store::{directory, messages, Store};
 use crate::sync::backfill::{backfill_conversation, RateLimiter, HISTORY_INTERVAL};
 use crate::sync::directory::{sync_custom_emoji, sync_directory, DirectoryRefresh, EMOJI_MAX_AGE};
-use crate::sync::files::download_files;
+use crate::sync::files::{download_files, fetch_live_files, LIVE_FILES_DEBOUNCE};
 use crate::sync::follow::{follow_with_directory, FollowConfig};
 use crate::sync::live::{Bus, Change, Progress};
 use crate::sync::threads::sync_threads;
@@ -161,7 +161,9 @@ impl Engine {
         let first = Mutex::new(None);
         let mut passes = 0u32;
         let directory_refresh = DirectoryRefresh::default();
-        follow_with_directory(
+        let live_events = self.options.files.is_some().then(|| self.bus.subscribe());
+        let live_shutdown = shutdown.clone();
+        let follow = follow_with_directory(
             &self.client,
             &self.store,
             &self.me,
@@ -182,8 +184,35 @@ impl Engine {
                 Ok(())
             },
             shutdown,
-        )
-        .await?;
+        );
+        if let Some(events) = live_events {
+            let live = async {
+                fetch_live_files(
+                    &self.client,
+                    &self.store,
+                    &self.bus,
+                    events,
+                    LIVE_FILES_DEBOUNCE,
+                    || match self.options.reload_settings() {
+                        Ok(o) => o.files,
+                        Err(e) => {
+                            tracing::warn!(error = %e, "cannot reload settings for live files");
+                            self.options.files.clone()
+                        }
+                    },
+                    live_shutdown,
+                )
+                .await;
+                // Follow owns shutdown and auth recovery; stay pending until it returns.
+                std::future::pending::<()>().await;
+            };
+            tokio::select! {
+                result = follow => result?,
+                () = live => unreachable!(),
+            }
+        } else {
+            follow.await?;
+        }
         Ok(first.into_inner().ok().flatten().unwrap_or_default())
     }
 
