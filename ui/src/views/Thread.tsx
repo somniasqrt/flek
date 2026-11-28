@@ -1,4 +1,5 @@
-import { fileDragOver, dropFiles } from "../stores/uploads";
+import { queueAttachments } from "../stores/uploads";
+import { createFileDropZone, FileDropOverlay } from "../components/FileDropZone";
 import { createEffect, createMemo, createSignal, For, on, onCleanup, Show } from "solid-js";
 import { createStore, reconcile } from "solid-js/store";
 import { t, errorMessage } from "../i18n/index";
@@ -112,8 +113,14 @@ export default function Thread(props: {
     } catch (e) { if (id === props.conversation.id && root === props.ts) setActionError(String(e)); }
   };
 
+  const dropZone = createFileDropZone(
+    () => props.conversation.is_member !== false && !props.conversation.is_archived,
+    (files) => queueAttachments(props.conversation.id, props.ts, files),
+  );
+
   return (
-    <aside onDragOver={fileDragOver} onDrop={e => { if (props.conversation.is_member !== false && !props.conversation.is_archived) dropFiles(e, props.conversation.id, props.ts); else e.preventDefault(); }} class="thread-panel" aria-label={t("Thread")}>
+    <aside {...dropZone.handlers} class="thread-panel" aria-label={t("Thread")}>
+      <FileDropOverlay active={dropZone.active()} label={t("Upload to thread")} />
       <header class="thread-header">
         <h3>{t("Thread")}</h3>
         <span class="thread-channel muted">

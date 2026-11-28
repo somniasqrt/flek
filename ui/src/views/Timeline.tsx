@@ -1,5 +1,6 @@
 import { attachTimelineProbe } from "../dev/performance";
-import { fileDragOver, dropFiles } from "../stores/uploads";
+import { queueAttachments } from "../stores/uploads";
+import { createFileDropZone, FileDropOverlay } from "../components/FileDropZone";
 import { pausedRead, pauseRead, unreadBoundary } from "../stores/message-actions";
 import { dayLabel, JoinChannelBar } from "./timeline-parts";
 import {
@@ -599,8 +600,21 @@ export default function Timeline(props: {
     );
   };
 
+  const dropZone = createFileDropZone(
+    () => props.conversation.is_member !== false && !props.conversation.is_archived,
+    (files) => queueAttachments(props.conversation.id, null, files),
+  );
+
   return (
-    <div class="timeline" onDragOver={fileDragOver} onDrop={e => { if (props.conversation.is_member !== false && !props.conversation.is_archived) dropFiles(e, props.conversation.id, null); else e.preventDefault(); }}>
+    <div class="timeline" {...dropZone.handlers}>
+      <FileDropOverlay
+        active={dropZone.active()}
+        label={
+          isChannel(props.conversation)
+            ? t("Upload to #{name}", { name: name() })
+            : t("Upload to {name}", { name: name() })
+        }
+      />
       <header class="conv-header conversation-header">
         <button class="conv-header-icon conv-star" classList={{ starred: !!props.conversation.starred }}
           title={starLabel()} aria-label={starLabel()} aria-pressed={!!props.conversation.starred}

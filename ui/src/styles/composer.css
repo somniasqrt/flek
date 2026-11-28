@@ -432,7 +432,8 @@
 }
 .composer-editor [data-emoji-name] { display: inline-block; }
 
-.compose-autocomplete .sr-only {
+.compose-autocomplete .sr-only,
+.compose-attachments .sr-only {
   position: absolute;
   width: 1px;
   height: 1px;
@@ -442,9 +443,161 @@
   white-space: nowrap;
 }
 
-.compose-attachments { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 12px; }
-.compose-attachment { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; border: 1px solid var(--border); border-radius: 6px; max-width: 100%; }
-.compose-attachment-name { overflow-wrap: anywhere; white-space: pre-wrap; }
-.compose-attachment small { color: var(--muted); }
-.compose-attachment progress, .upload-pending progress { width: 90px; height: 6px; }
+.compose-attachments {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px 4px;
+}
+.compose-attachment {
+  position: relative;
+  flex: none;
+  max-width: 100%;
+}
+.compose-attachment-thumb {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.compose-attachment-thumb img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.compose-attachment-card {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 64px;
+  min-width: 160px;
+  max-width: min(240px, 100%);
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--surface);
+}
+.compose-attachment.failed .compose-attachment-thumb,
+.compose-attachment.failed .compose-attachment-card {
+  border-color: var(--error);
+}
+.compose-attachment-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--muted);
+}
+.compose-attachment-meta {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.compose-attachment-name {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.3;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compose-attachment-sub {
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.compose-attachment-remove {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--bg);
+  color: var(--text);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 120ms;
+}
+.compose-attachment:hover .compose-attachment-remove,
+.compose-attachment:focus-within .compose-attachment-remove,
+.compose-attachment-remove:focus-visible {
+  opacity: 1;
+}
+.compose-attachment-remove:hover:not(:disabled) {
+  background: var(--hover);
+}
+.compose-attachment-remove:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.compose-attachment-remove:disabled {
+  cursor: default;
+}
+.compose-attachment:hover .compose-attachment-remove:disabled,
+.compose-attachment:focus-within .compose-attachment-remove:disabled {
+  opacity: 0.4;
+}
+.compose-attachment-progress {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  width: 100%;
+  height: 4px;
+  margin: 0;
+  border: 0;
+  accent-color: var(--accent);
+}
+.compose-attachment-errors {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 0 12px 6px;
+}
+.compose-attachment-error-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.compose-attachment-failed-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.compose-attachment-error-row button {
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg);
+  font-size: 12px;
+  cursor: pointer;
+}
+.compose-attachment-error-row button:hover {
+  background: var(--hover);
+}
+.upload-pending progress { width: 90px; height: 6px; }
 .upload-pending { display: flex; align-items: center; gap: 12px; padding: 8px 0; overflow-wrap: anywhere; }
