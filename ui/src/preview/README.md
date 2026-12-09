@@ -7,7 +7,7 @@ IPC entry point; it does not launch Tauri, access Keychain or contact Slack.
 - `/preview.html?signin&lang=uk` shows a synthetic rejected session. **Clear saved
   session** asks for confirmation; Cancel keeps it, confirmation uses mocked
   sign-out and clears local drafts/outbox while preserving UI preferences.
-  **Try the Slack desktop app again** imports a synthetic session.
+  Choosing **Slack app on this computer** and then **Continue** imports a synthetic session.
 - On `/preview.html?signin`, expand **Advanced** for manual session entry. Use
   invented values only: the mock ignores credentials and succeeds after 700 ms.
   Add `&manualFail`, `&manualNetwork`, or `&manualSaveFail` to exercise rejected

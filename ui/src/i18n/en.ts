@@ -6,15 +6,7 @@ export const en = {
   "Flek respects conversation notification preferences and Do Not Disturb.": "Flek respects conversation notification preferences and Do Not Disturb.",
   "Include sender names and message text in system notifications.": "Include sender names and message text in system notifications.",
   // Manual session entry (M6.3.3).
-  "Advanced": "Advanced",
   "Manual session": "Manual session",
-  "Use a browser session only if the other sign-in methods do not work. Treat both values as passwords.": "Use a browser session only if the other sign-in methods do not work. Treat both values as passwords.",
-  "In browser DevTools, open Application (Storage in Firefox). Under Local Storage → https://app.slack.com → localConfig_v2, find teams.<team>.token. Under Cookies → https://app.slack.com, copy the d value.": "In browser DevTools, open Application (Storage in Firefox). Under Local Storage → https://app.slack.com → localConfig_v2, find teams.<team>.token. Under Cookies → https://app.slack.com, copy the d value.",
-  "Session token (xoxc-…)": "Session token (xoxc-…)",
-  "Session cookie (d)": "Session cookie (d)",
-  "Paste the xoxd-… value or d=…; URL-encoded values are accepted. Both fields are cleared after each attempt.": "Paste the xoxd-… value or d=…; URL-encoded values are accepted. Both fields are cleared after each attempt.",
-  "Validating session…": "Validating session…",
-  "Sign in with session": "Sign in with session",
   "Enter an xoxc-… session token.": "Enter an xoxc-… session token.",
   "Enter an xoxd-… cookie value or a d=… cookie string.": "Enter an xoxd-… cookie value or a d=… cookie string.",
   "Slack rejected this session. Copy fresh values from the same signed-in workspace and retry.": "Slack rejected this session. Copy fresh values from the same signed-in workspace and retry.",
@@ -312,10 +304,6 @@ export const en = {
     "Sign in to Slack in the window that just opened.",
   "Signing in with a code sent to your email works best. Flek takes over as soon as you are in.":
     "Signing in with a code sent to your email works best. Flek takes over as soon as you are in.",
-  "Flek reads Slack with your own session and keeps everything it sees.":
-    "Flek reads Slack with your own session and keeps everything it sees.",
-  "Sign in to Slack": "Sign in to Slack",
-  "Try the Slack desktop app again": "Try the Slack desktop app again",
   Preferences: "Preferences",
   "Preferences sections": "Preferences sections",
   Language: "Language",
@@ -481,6 +469,7 @@ export const en = {
   "Message {name}": "Message {name}",
   "Leave #{name}?": "Leave #{name}?",
   "Sign out of {name}": "Sign out of {name}",
+  "Your Slack session has ended. Sign in again to continue.": "Your Slack session has ended. Sign in again to continue.",
   "Something went wrong": "Something went wrong",
   "Something went wrong ({code})": "Something went wrong ({code})",
   "No messages yet": "No messages yet",
@@ -643,6 +632,17 @@ export const en = {
   "others.other": "{n} others",
   "History": "History",
   "Slack Free hides messages older than 90 days; Flek keeps the copies it stored": "Slack Free hides messages older than 90 days; Flek keeps the copies it stored",
+  "How do you use Slack?": "How do you use Slack?",
+  "Flek signs in as you. The session stays in the system credential store, and the history stays on this computer.": "Flek signs in as you. The session stays in the system credential store, and the history stays on this computer.",
+  "Choose how Flek gets your session": "Choose how Flek gets your session",
+  "Slack app on this computer": "Slack app on this computer",
+  "Takes the session from the app. Nothing to type.": "Takes the session from the app. Nothing to type.",
+  "Not found on this computer.": "Not found on this computer.",
+  "Found": "Found",
+  "Slack in a browser": "Slack in a browser",
+  "A Flek window opens. Sign in as you would in a browser.": "A Flek window opens. Sign in as you would in a browser.",
+  "An email code works best.": "An email code works best.",
+  "Continue": "Continue",
 } as const;
 export type Key = keyof typeof en;
 export type Dictionary = { [K in Key]: string };

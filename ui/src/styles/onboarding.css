@@ -7,28 +7,8 @@
   overflow-y: auto;
   align-items: safe center;
 }
-.manual-signin {
-  width: 100%;
-  margin-top: 16px;
-  text-align: left;
-}
-.manual-signin summary { cursor: pointer; color: var(--accent); }
-.manual-signin form { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
-.manual-signin label { font-weight: 600; }
-.manual-signin input {
-  width: 100%;
-  min-width: 0;
-  padding: 9px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: var(--bg);
-  color: var(--text);
-}
-.manual-signin input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.manual-signin p { overflow-wrap: anywhere; }
-.manual-signin .primary { margin-top: 4px; }
 .card {
-  max-width: min(420px, 100%);
+  max-width: min(460px, 100%);
   text-align: center;
   display: flex;
   flex-direction: column;
@@ -81,3 +61,125 @@
   }
 }
 
+
+.chooser {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  text-align: left;
+}
+.chooser h2 {
+  margin: 0 0 2px;
+  font-size: 18px;
+  text-align: center;
+}
+.chooser > p {
+  text-align: center;
+}
+.chooser .primary {
+  align-self: center;
+  margin-top: 12px;
+}
+.chooser .link {
+  align-self: center;
+  margin-top: 4px;
+}
+.options {
+  min-width: 0;
+  margin: 12px 0 0;
+  padding: 0;
+  border: 0;
+  display: grid;
+  gap: 10px;
+}
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+.option {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+  transition: border-color 0.12s ease, background-color 0.12s ease;
+}
+.option:hover {
+  background: var(--hover);
+}
+.option.selected {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.option.unavailable {
+  opacity: 0.6;
+  cursor: default;
+}
+.option.unavailable:hover {
+  background: var(--bg);
+}
+.option:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.option input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.option-icon {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--accent);
+}
+.option-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.option-text strong {
+  font-weight: 600;
+}
+.option-text .muted {
+  font-size: 13px;
+  line-height: 1.4;
+}
+.option-text .hint {
+  font-style: italic;
+}
+.option-badge {
+  flex: none;
+  padding: 3px 8px;
+  border-radius: 999px;
+  background: var(--tag);
+  color: var(--tag-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+.clear-confirm {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
