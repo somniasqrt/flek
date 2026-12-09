@@ -16,12 +16,15 @@ pub(super) async fn run(cli: Cli) -> Result<()> {
     if let Command::Schema { path } = &cli.command {
         return crate::schema_command::run(&cli.global, path);
     }
+    if matches!(cli.command, Command::Mcp) {
+        return flek_mcp::serve().await.map_err(Into::into);
+    }
     let store = CredentialStore::keychain();
     let g = &cli.global;
 
     match cli.command {
         Command::Login { manual: _ } => login_manual(&store, g).await,
-        Command::Export(_) | Command::Schema { .. } => {
+        Command::Export(_) | Command::Schema { .. } | Command::Mcp => {
             unreachable!("offline commands are dispatched before credentials")
         }
         Command::Whoami => whoami(&store, g).await,

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/cli", "crates/app"]
+members = ["crates/core", "crates/cli", "crates/app", "crates/mcp"]
 
 [workspace.package]
 version = "0.1.0"
@@ -9,6 +9,7 @@ publish = false
 
 [workspace.dependencies]
 flek-core = { path = "crates/core" }
+flek-mcp = { path = "crates/mcp" }
 
 aes = "0.8"
 aes-gcm = "0.10"
@@ -27,6 +28,7 @@ plist = "1"
 pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
 percent-encoding = "2"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "multipart", "stream"] }
+rmcp = { version = "3", features = ["server", "transport-io", "macros"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
 rusty-leveldb = "3"
 security-framework = "3"

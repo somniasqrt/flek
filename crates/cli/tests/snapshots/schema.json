@@ -937,6 +937,15 @@
       "path": "db"
     },
     {
+      "about": "Serve Flek over MCP on stdio for AI clients",
+      "arguments": [],
+      "guarded_action": null,
+      "long_about": null,
+      "needs_session": false,
+      "output": "object",
+      "path": "mcp"
+    },
+    {
       "about": "Describe commands, arguments, write guards and exit codes (use with --json)",
       "arguments": [
         {

@@ -51,7 +51,7 @@ async fn main() {
     };
     if let Err(error) = if matches!(
         &cli.command,
-        args::Command::Export(_) | args::Command::Schema { .. }
+        args::Command::Export(_) | args::Command::Schema { .. } | args::Command::Mcp
     ) {
         Ok(())
     } else {

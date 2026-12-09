@@ -66,6 +66,8 @@ pub(super) enum Command {
     Whoami,
     /// Open (create, migrate) the local database and show where it lives.
     Db,
+    #[command(about = "Serve Flek over MCP on stdio for AI clients")]
+    Mcp,
     /// Describe commands, arguments, write guards and exit codes (use with --json).
     Schema {
         /// Only this command or namespace, e.g. `channel create`.
