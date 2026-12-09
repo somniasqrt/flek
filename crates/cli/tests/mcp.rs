@@ -98,7 +98,18 @@ fn run_handshake(args: &[&str]) {
     let tools = tools_resp["result"]["tools"]
         .as_array()
         .expect("tools/list response must contain tools array");
-    assert!(tools.is_empty(), "expected empty tools list, got {tools:?}");
+    let names: Vec<&str> = tools
+        .iter()
+        .map(|tool| {
+            tool.get("name")
+                .and_then(Value::as_str)
+                .expect("tool entry must have string name")
+        })
+        .collect();
+    assert_eq!(
+        names,
+        vec!["list_channels", "read_channel", "read_thread", "search"]
+    );
 
     drop(stdin);
 
@@ -140,11 +151,17 @@ fn run_handshake(args: &[&str]) {
 }
 
 #[test]
-fn mcp_stdio_initialize_and_empty_tools_list() {
-    run_handshake(&["mcp"]);
+fn mcp_stdio_initialize_and_lists_four_read_tools_on_empty_db() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let db_path = dir.path().join("empty.db");
+    let db_str = db_path.to_str().expect("utf-8 temp path");
+    run_handshake(&["--db", db_str, "mcp"]);
 }
 
 #[test]
 fn mcp_verbose_logging_stays_off_stdout() {
-    run_handshake(&["-vv", "mcp"]);
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let db_path = dir.path().join("empty.db");
+    let db_str = db_path.to_str().expect("utf-8 temp path");
+    run_handshake(&["-vv", "--db", db_str, "mcp"]);
 }

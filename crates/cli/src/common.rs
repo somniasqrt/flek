@@ -13,33 +13,7 @@ pub(super) fn open_db(g: &Global) -> Result<Store> {
 }
 
 pub(super) fn default_team(db: &Store, g: &Global) -> Result<String> {
-    if let Some(team) = &g.team {
-        return Ok(team.clone());
-    }
-    let teams = db.with_read(|c| {
-        let mut stmt = c.prepare(
-            "
-                SELECT id
-                FROM teams
-                WHERE self_user_id IS NOT NULL AND self_user_id != ''
-                ORDER BY id
-            ",
-        )?;
-        let rows = stmt
-            .query_map([], |r| r.get::<_, String>(0))?
-            .collect::<std::result::Result<Vec<_>, _>>()?;
-        Ok(rows)
-    })?;
-    match teams.as_slice() {
-        [team] => Ok(team.clone()),
-        [] => Err(flek_core::Error::NotFound(
-            "no stored team; run `flek auth import` and `flek sync`".into(),
-        )
-        .into()),
-        _ => {
-            Err(flek_core::Error::TeamSelection("several teams stored; pass --team".into()).into())
-        }
-    }
+    Ok(db.with_read(|c| flek_core::reads::default_team(c, g.team.as_deref()))?)
 }
 
 /// Slack ts → local ("2026-11-08", "14:03").

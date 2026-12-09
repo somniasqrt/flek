@@ -17,7 +17,12 @@ pub(super) async fn run(cli: Cli) -> Result<()> {
         return crate::schema_command::run(&cli.global, path);
     }
     if matches!(cli.command, Command::Mcp) {
-        return flek_mcp::serve().await.map_err(Into::into);
+        return flek_mcp::serve(flek_mcp::ServeOptions {
+            db: cli.global.db,
+            team: cli.global.team,
+        })
+        .await
+        .map_err(Into::into);
     }
     let store = CredentialStore::keychain();
     let g = &cli.global;
