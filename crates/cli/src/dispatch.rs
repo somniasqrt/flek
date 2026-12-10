@@ -20,6 +20,8 @@ pub(super) async fn run(cli: Cli) -> Result<()> {
         return flek_mcp::serve(flek_mcp::ServeOptions {
             db: cli.global.db,
             team: cli.global.team,
+            agent_config: cli.global.agent_config,
+            agent_log: cli.global.agent_log,
         })
         .await
         .map_err(Into::into);

@@ -66,6 +66,21 @@ impl ActionLog {
         yes: bool,
     ) -> Result<Reservation> {
         config.authorize(action, yes)?;
+        self.reserve_authorized(config, action)
+    }
+    pub fn reserve_confirmed(
+        &self,
+        config: &AgentConfig,
+        action: &ActionDescriptor,
+    ) -> Result<Reservation> {
+        config.authorize_confirmed(action)?;
+        self.reserve_authorized(config, action)
+    }
+    fn reserve_authorized(
+        &self,
+        config: &AgentConfig,
+        action: &ActionDescriptor,
+    ) -> Result<Reservation> {
         let mut c = self.open()?;
         let tx = c.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let now: i64 = tx.query_row("SELECT unixepoch()", [], |r| r.get(0))?;

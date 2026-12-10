@@ -1133,3 +1133,58 @@ fn write_request_refuses_credentials_and_unlisted_methods() {
         ));
     });
 }
+
+#[test]
+fn authorize_confirmed_restricts_only_when_matching_team_action_rules_exist() {
+    let empty = config();
+    let send_c1 = action("send", "T1", &["C1"]);
+    let send_c2 = action("send", "T1", &["C2"]);
+    assert!(matches!(
+        empty.authorize(&send_c1, false),
+        Err(Error::Forbidden)
+    ));
+    assert!(empty.authorize_confirmed(&send_c1).is_ok());
+
+    let mut unrelated = config();
+    unrelated.allow = vec![
+        rule("T2", &["C9"], &["send"]),
+        rule("T1", &["C2"], &["react"]),
+    ];
+    assert!(unrelated.authorize_confirmed(&send_c1).is_ok());
+    assert!(matches!(
+        unrelated.authorize(&send_c1, false),
+        Err(Error::Forbidden)
+    ));
+
+    let mut restricted_send = config();
+    restricted_send.allow = vec![rule("T1", &["C1"], &["send"])];
+    assert!(restricted_send.authorize_confirmed(&send_c1).is_ok());
+    assert!(matches!(
+        restricted_send.authorize_confirmed(&send_c2),
+        Err(Error::Forbidden)
+    ));
+
+    let mut restricted_wildcard = config();
+    restricted_wildcard.allow = vec![rule("T1", &["C1"], &["*"])];
+    assert!(restricted_wildcard.authorize_confirmed(&send_c1).is_ok());
+    assert!(matches!(
+        restricted_wildcard.authorize_confirmed(&send_c2),
+        Err(Error::Forbidden)
+    ));
+
+    let mut multi = config();
+    multi.allow = vec![rule("T1", &["C1"], &["send"]), rule("T1", &["C2"], &["*"])];
+    assert!(multi.authorize_confirmed(&send_c1).is_ok());
+    assert!(multi.authorize_confirmed(&send_c2).is_ok());
+    assert!(matches!(
+        multi.authorize_confirmed(&action("send", "T1", &["C3"])),
+        Err(Error::Forbidden)
+    ));
+
+    assert!(empty
+        .authorize_confirmed(&action("send", "T1", &[]))
+        .is_err());
+    assert!(empty
+        .authorize_confirmed(&action("send", "T1", &["C1", "C2"]))
+        .is_err());
+}

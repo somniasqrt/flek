@@ -108,7 +108,13 @@ fn run_handshake(args: &[&str]) {
         .collect();
     assert_eq!(
         names,
-        vec!["list_channels", "read_channel", "read_thread", "search"]
+        vec![
+            "list_channels",
+            "read_channel",
+            "read_thread",
+            "search",
+            "send_message"
+        ]
     );
 
     drop(stdin);
@@ -151,7 +157,7 @@ fn run_handshake(args: &[&str]) {
 }
 
 #[test]
-fn mcp_stdio_initialize_and_lists_four_read_tools_on_empty_db() {
+fn mcp_stdio_initialize_and_lists_five_tools_on_empty_db() {
     let dir = tempfile::tempdir().expect("create temp dir");
     let db_path = dir.path().join("empty.db");
     let db_str = db_path.to_str().expect("utf-8 temp path");

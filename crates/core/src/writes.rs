@@ -745,6 +745,23 @@ impl PreparedWrite {
         )
         .await
     }
+
+    pub async fn run_guarded_confirmed<F, Fut>(
+        &self,
+        log: &ActionLog,
+        config: &AgentConfig,
+        store: &Store,
+        session: F,
+    ) -> Result<WriteReceipt>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<WriteSession>>,
+    {
+        guarded_confirmed(log, config, &self.action, session, |session| async move {
+            self.execute(&session.client, store, &session.user_id).await
+        })
+        .await
+    }
 }
 
 /// Policy check and atomic rate-limit reservation come first, the session is
@@ -766,6 +783,38 @@ where
     EFut: std::future::Future<Output = Result<T>>,
 {
     let reservation = log.reserve(config, action, yes)?;
+    guarded_reserved(reservation, action, session, execute).await
+}
+
+pub async fn guarded_confirmed<T, F, Fut, E, EFut>(
+    log: &ActionLog,
+    config: &AgentConfig,
+    action: &ActionDescriptor,
+    session: F,
+    execute: E,
+) -> Result<T>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<WriteSession>>,
+    E: FnOnce(WriteSession) -> EFut,
+    EFut: std::future::Future<Output = Result<T>>,
+{
+    let reservation = log.reserve_confirmed(config, action)?;
+    guarded_reserved(reservation, action, session, execute).await
+}
+
+async fn guarded_reserved<T, F, Fut, E, EFut>(
+    reservation: crate::agent::Reservation,
+    action: &ActionDescriptor,
+    session: F,
+    execute: E,
+) -> Result<T>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<WriteSession>>,
+    E: FnOnce(WriteSession) -> EFut,
+    EFut: std::future::Future<Output = Result<T>>,
+{
     let result = async {
         let session = session().await?;
         if session.team_id != action.team_id {

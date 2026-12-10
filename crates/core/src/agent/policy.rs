@@ -27,6 +27,18 @@ pub struct AllowRule {
     pub channels: Vec<String>,
     pub actions: Vec<String>,
 }
+impl AllowRule {
+    fn matches_scope(&self, action: &ActionDescriptor) -> bool {
+        self.team == action.team_id && self.actions.iter().any(|a| a == &action.action || a == "*")
+    }
+
+    fn matches_targets(&self, action: &ActionDescriptor) -> bool {
+        action
+            .targets
+            .iter()
+            .all(|target| self.channels.iter().any(|c| c == target || c == "*"))
+    }
+}
 impl AgentConfig {
     pub fn load(path: &Path) -> Result<Self> {
         let source = match std::fs::read_to_string(path) {
@@ -54,15 +66,24 @@ impl AgentConfig {
         self.validate()?;
         action.validate()?;
         if yes
-            || self.allow.iter().any(|rule| {
-                rule.team == action.team_id
-                    && rule.actions.iter().any(|a| a == &action.action || a == "*")
-                    && action
-                        .targets
-                        .iter()
-                        .all(|target| rule.channels.iter().any(|c| c == target || c == "*"))
-            })
+            || self
+                .allow
+                .iter()
+                .any(|rule| rule.matches_scope(action) && rule.matches_targets(action))
         {
+            Ok(())
+        } else {
+            Err(Error::Forbidden)
+        }
+    }
+    pub fn authorize_confirmed(&self, action: &ActionDescriptor) -> Result<()> {
+        self.validate()?;
+        action.validate()?;
+        let mut scoped = self.allow.iter().filter(|rule| rule.matches_scope(action));
+        let Some(first) = scoped.next() else {
+            return Ok(());
+        };
+        if first.matches_targets(action) || scoped.any(|rule| rule.matches_targets(action)) {
             Ok(())
         } else {
             Err(Error::Forbidden)

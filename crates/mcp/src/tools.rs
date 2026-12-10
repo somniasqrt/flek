@@ -1,20 +1,25 @@
+use crate::confirm::{ConfirmRequest, Confirmer, Decision};
 use flek_core::{
+    agent::{ActionLog, AgentConfig},
     reads::{self, Window},
     references::{self, Match, Resolution},
     search,
-    store::Store,
+    store::{directory, Store},
     views,
+    writes::{MessageInput, PreparedWrite, WriteReceipt, WriteSession},
 };
 use rmcp::{
     schemars::JsonSchema,
     serde::{Deserialize, Serialize},
 };
+use std::{future::Future, path::PathBuf, sync::Arc};
 use thiserror::Error;
 
 pub const DEFAULT_READ_CHANNEL_LIMIT: usize = 30;
 pub const MAX_READ_CHANNEL_LIMIT: usize = 100;
 pub const DEFAULT_SEARCH_LIMIT: usize = 20;
 pub const MAX_SEARCH_LIMIT: usize = 50;
+pub const MAX_SEND_TEXT_CHARS: usize = 4000;
 
 #[derive(Debug, Error)]
 pub enum ToolError {
@@ -26,6 +31,12 @@ pub enum ToolError {
     Ambiguous(String),
     #[error("{0}")]
     TeamSelection(String),
+    #[error("{0}")]
+    Confirmation(String),
+    #[error("{0}")]
+    Forbidden(String),
+    #[error("{0}")]
+    RateLimited(String),
     #[error("{0}")]
     Storage(String),
 }
@@ -82,6 +93,20 @@ impl ToolError {
             flek_core::Error::Usage(ref msg) if msg.starts_with("bad date ") => Self::Validation(
                 "invalid date filter (expected YYYY-MM-DD, YYYY-MM, or YYYY)".into(),
             ),
+            other => Self::from_core(other),
+        }
+    }
+
+    pub(crate) fn from_send_core(err: flek_core::Error) -> Self {
+        match err {
+            flek_core::Error::Forbidden => {
+                Self::Forbidden("message not sent: forbidden by policy".into())
+            }
+            flek_core::Error::Slack { ref code, .. }
+                if code == "rate_limited" || code == "ratelimited" =>
+            {
+                Self::RateLimited("message not sent: rate limit exceeded".into())
+            }
             other => Self::from_core(other),
         }
     }
@@ -155,6 +180,35 @@ pub struct SearchArgs {
     pub limit: Option<usize>,
 }
 
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(crate = "rmcp::serde")]
+#[schemars(crate = "rmcp::schemars")]
+pub struct SendMessageArgs {
+    #[schemars(
+        description = "Exact channel name (with or without #), DM person, or conversation ID."
+    )]
+    pub channel: String,
+    #[schemars(description = "Message text to send (non-empty, at most 4000 characters).")]
+    pub text: String,
+    #[schemars(
+        description = "Optional Slack timestamp (seconds.microseconds) of the thread root to reply to."
+    )]
+    pub thread_ts: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(crate = "rmcp::serde")]
+pub struct SendMessageResult {
+    pub ts: String,
+    pub permalink: Option<String>,
+}
+
+pub struct SendRuntime {
+    pub agent_config_path: PathBuf,
+    pub agent_log_path: PathBuf,
+    pub confirmer: Arc<dyn Confirmer>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(crate = "rmcp::serde")]
 pub struct ChannelPage {
@@ -208,6 +262,27 @@ pub fn validate_search(args: &SearchArgs) -> Result<usize, ToolError> {
         )));
     }
     Ok(limit)
+}
+
+pub fn validate_send_message(args: &SendMessageArgs) -> Result<(), ToolError> {
+    if args.text.trim().is_empty() {
+        return Err(ToolError::Validation(
+            "message text must not be empty".into(),
+        ));
+    }
+    if args.text.chars().count() > MAX_SEND_TEXT_CHARS {
+        return Err(ToolError::Validation(format!(
+            "message text must be at most {MAX_SEND_TEXT_CHARS} characters"
+        )));
+    }
+    if let Some(thread_ts) = &args.thread_ts {
+        if !references::valid_ts(thread_ts) {
+            return Err(ToolError::Validation(
+                "invalid thread_ts; expected Slack ts (seconds.microseconds)".into(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 pub fn list_channels(
@@ -294,6 +369,169 @@ pub async fn search(
     search::run(store, team, prepared, &options, None, ("**", "**"))
         .await
         .map_err(ToolError::from_search_core)
+}
+
+fn format_destination_label(kind: &str, label: &str) -> String {
+    if matches!(kind, "public_channel" | "private_channel") && !label.starts_with('#') {
+        format!("#{label}")
+    } else {
+        label.to_owned()
+    }
+}
+
+fn format_team_label(team_id: &str, team_name: Option<&str>) -> String {
+    match team_name
+        .map(str::trim)
+        .filter(|name| !name.is_empty() && *name != team_id)
+    {
+        Some(name) => format!("{name} ({team_id})"),
+        None => team_id.to_owned(),
+    }
+}
+
+pub async fn send_message<F, Fut>(
+    store: &Store,
+    team: &str,
+    args: &SendMessageArgs,
+    runtime: &SendRuntime,
+    resolve_session: F,
+) -> Result<SendMessageResult, ToolError>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = flek_core::Result<WriteSession>>,
+{
+    send_message_with(
+        store,
+        team,
+        args,
+        runtime,
+        resolve_session,
+        |prepared, session| async move {
+            prepared
+                .execute(&session.client, store, &session.user_id)
+                .await
+        },
+    )
+    .await
+}
+
+pub(crate) async fn send_message_with<F, Fut, E, EFut>(
+    store: &Store,
+    team: &str,
+    args: &SendMessageArgs,
+    runtime: &SendRuntime,
+    resolve_session: F,
+    execute: E,
+) -> Result<SendMessageResult, ToolError>
+where
+    F: FnOnce(String) -> Fut,
+    Fut: Future<Output = flek_core::Result<WriteSession>>,
+    E: FnOnce(PreparedWrite, WriteSession) -> EFut,
+    EFut: Future<Output = flek_core::Result<WriteReceipt>>,
+{
+    validate_send_message(args)?;
+
+    let store_for_prepare = store.clone();
+    let team_owned = team.to_owned();
+    let channel_query = args.channel.clone();
+    let text_owned = args.text.clone();
+    let thread_ts_owned = args.thread_ts.clone();
+    let config_path = runtime.agent_config_path.clone();
+
+    let (config, prepared, confirm_request) = tokio::task::spawn_blocking(move || {
+        store_for_prepare
+            .with_read(|conn| {
+                let conv =
+                    match references::resolve(conn, &team_owned, &channel_query, Match::Exact)? {
+                        Resolution::Found(c) => *c,
+                        Resolution::NotFound => {
+                            return Ok(Err(ToolError::NotFound("conversation not found".into())));
+                        }
+                        Resolution::Ambiguous(candidates) => {
+                            return Err(flek_core::Error::Ambiguous { candidates });
+                        }
+                    };
+                let config = match AgentConfig::load(&config_path) {
+                    Ok(cfg) => cfg,
+                    Err(err) => return Ok(Err(ToolError::from_send_core(err))),
+                };
+                let input = MessageInput {
+                    text: text_owned,
+                    blocks: None,
+                    thread_ts: thread_ts_owned.clone(),
+                    broadcast: false,
+                    post_at: None,
+                };
+                let prepared =
+                    match PreparedWrite::message(conn, &team_owned, &conv.id, input, &config) {
+                        Ok(p) => p,
+                        Err(err) => return Ok(Err(ToolError::from_send_core(err))),
+                    };
+                let exact_text = match prepared.request.params.get("text") {
+                    Some(text) => text.clone(),
+                    None => {
+                        return Ok(Err(ToolError::Storage(
+                            "prepared message missing text".into(),
+                        )));
+                    }
+                };
+                let team_name =
+                    directory::stored_identity(conn, &team_owned)?.map(|identity| identity.team);
+                let confirm_request = ConfirmRequest {
+                    destination_label: format_destination_label(&conv.kind, &conv.label),
+                    team: format_team_label(&team_owned, team_name.as_deref()),
+                    text: exact_text,
+                    thread_ts: thread_ts_owned,
+                };
+                Ok(Ok((config, prepared, confirm_request)))
+            })
+            .map_err(ToolError::from_send_core)?
+    })
+    .await
+    .map_err(|_| ToolError::Storage("database task failed".into()))??;
+
+    let confirmer = runtime.confirmer.clone();
+    let decision = tokio::task::spawn_blocking(move || confirmer.confirm(&confirm_request))
+        .await
+        .map_err(|_| {
+            ToolError::Confirmation("message not sent: confirmation dialog task failed".into())
+        })?
+        .map_err(|err| ToolError::Confirmation(err.to_string()))?;
+
+    match decision {
+        Decision::Send => {}
+        Decision::Cancel => {
+            return Err(ToolError::Confirmation(
+                "message not sent: confirmation declined".into(),
+            ));
+        }
+        Decision::Timeout => {
+            return Err(ToolError::Confirmation(
+                "message not sent: no confirmation within 60 seconds".into(),
+            ));
+        }
+    }
+
+    let log = ActionLog::new(runtime.agent_log_path.clone());
+    let action = prepared.action.clone();
+    let team_id = action.team_id.clone();
+    let receipt = flek_core::writes::guarded_confirmed(
+        &log,
+        &config,
+        &action,
+        move || resolve_session(team_id),
+        move |session| execute(prepared, session),
+    )
+    .await
+    .map_err(ToolError::from_send_core)?;
+
+    let ts = receipt
+        .ts
+        .ok_or_else(|| ToolError::Storage("send accepted without a timestamp".into()))?;
+    Ok(SendMessageResult {
+        ts,
+        permalink: receipt.permalink,
+    })
 }
 
 #[cfg(test)]
@@ -716,5 +954,546 @@ mod tests {
             assert!(!err.contains(marker), "{raw_query} -> {err}");
             assert!(!err.contains(body_marker), "{raw_query} -> {err}");
         }
+    }
+
+    struct FakeConfirmer {
+        outcome: Result<Decision, crate::confirm::ConfirmError>,
+        calls: std::sync::Mutex<Vec<ConfirmRequest>>,
+    }
+
+    impl FakeConfirmer {
+        fn new(outcome: Result<Decision, crate::confirm::ConfirmError>) -> Arc<Self> {
+            Arc::new(Self {
+                outcome,
+                calls: std::sync::Mutex::new(Vec::new()),
+            })
+        }
+
+        fn calls(&self) -> Vec<ConfirmRequest> {
+            self.calls.lock().unwrap().clone()
+        }
+    }
+
+    impl Confirmer for FakeConfirmer {
+        fn confirm(
+            &self,
+            request: &ConfirmRequest,
+        ) -> Result<Decision, crate::confirm::ConfirmError> {
+            self.calls.lock().unwrap().push(request.clone());
+            self.outcome.clone()
+        }
+    }
+
+    fn fake_session(team_id: &str) -> WriteSession {
+        WriteSession {
+            client: flek_core::api::Client::with_base_url(
+                flek_core::Secret::new("xoxc-fake-token"),
+                flek_core::Secret::new("xoxd-fake-cookie"),
+                "http://127.0.0.1:9",
+            )
+            .unwrap()
+            .without_pacing(),
+            team_id: team_id.into(),
+            user_id: "U0FAKE1".into(),
+        }
+    }
+
+    fn send_runtime(dir: &tempfile::TempDir, confirmer: Arc<dyn Confirmer>) -> SendRuntime {
+        SendRuntime {
+            agent_config_path: dir.path().join("agent.toml"),
+            agent_log_path: dir.path().join("agent-actions.db"),
+            confirmer,
+        }
+    }
+
+    #[tokio::test]
+    async fn send_message_declined_dialog_skips_session_rate_limit_and_audit() {
+        let store = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let confirmer = FakeConfirmer::new(Ok(Decision::Cancel));
+        let runtime = send_runtime(&dir, confirmer.clone());
+        let session_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let execute_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let session_calls_clone = session_calls.clone();
+        let execute_calls_clone = execute_calls.clone();
+
+        let err = send_message_with(
+            &store,
+            "T0FAKE",
+            &SendMessageArgs {
+                channel: "general".into(),
+                text: "hi @bob".into(),
+                thread_ts: None,
+            },
+            &runtime,
+            move |team| async move {
+                session_calls_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(fake_session(&team))
+            },
+            move |_prepared, _session| async move {
+                execute_calls_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(WriteReceipt::default())
+            },
+        )
+        .await
+        .unwrap_err();
+
+        assert!(matches!(err, ToolError::Confirmation(_)), "{err}");
+        assert_eq!(err.to_string(), "message not sent: confirmation declined");
+        let calls = confirmer.calls();
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].destination_label, "#general");
+        assert_eq!(calls[0].team, "Fake Workspace (T0FAKE)");
+        assert_eq!(calls[0].text, "hi <@U0FAKE2>");
+        assert_eq!(session_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(execute_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(!runtime.agent_log_path.exists());
+        assert!(ActionLog::new(&runtime.agent_log_path)
+            .entries(10)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn send_message_timeout_dialog_skips_session_rate_limit_and_audit() {
+        let store = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let confirmer = FakeConfirmer::new(Ok(Decision::Timeout));
+        let runtime = send_runtime(&dir, confirmer.clone());
+        let session_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let execute_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let session_calls_clone = session_calls.clone();
+        let execute_calls_clone = execute_calls.clone();
+
+        let err = send_message_with(
+            &store,
+            "T0FAKE",
+            &SendMessageArgs {
+                channel: "#general".into(),
+                text: "timeout test".into(),
+                thread_ts: None,
+            },
+            &runtime,
+            move |team| async move {
+                session_calls_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(fake_session(&team))
+            },
+            move |_prepared, _session| async move {
+                execute_calls_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(WriteReceipt::default())
+            },
+        )
+        .await
+        .unwrap_err();
+
+        assert!(matches!(err, ToolError::Confirmation(_)), "{err}");
+        assert_eq!(
+            err.to_string(),
+            "message not sent: no confirmation within 60 seconds"
+        );
+        assert_eq!(confirmer.calls().len(), 1);
+        assert_eq!(session_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(execute_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(!runtime.agent_log_path.exists());
+        assert!(ActionLog::new(&runtime.agent_log_path)
+            .entries(10)
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn send_message_confirmed_with_policy_absent_resolves_session_once_and_executes() {
+        let store = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let confirmer = FakeConfirmer::new(Ok(Decision::Send));
+        let runtime = send_runtime(&dir, confirmer.clone());
+        let session_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let execute_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen_team = Arc::new(std::sync::Mutex::new(None));
+        let seen_prepared = Arc::new(std::sync::Mutex::new(None));
+        let session_calls_clone = session_calls.clone();
+        let execute_calls_clone = execute_calls.clone();
+        let seen_team_clone = seen_team.clone();
+        let seen_prepared_clone = seen_prepared.clone();
+
+        let result = send_message_with(
+            &store,
+            "T0FAKE",
+            &SendMessageArgs {
+                channel: "general".into(),
+                text: "hello @bob".into(),
+                thread_ts: Some("1700000002.000000".into()),
+            },
+            &runtime,
+            move |team| async move {
+                session_calls_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                *seen_team_clone.lock().unwrap() = Some(team.clone());
+                Ok(fake_session(&team))
+            },
+            move |prepared, session| async move {
+                execute_calls_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                assert_eq!(session.team_id, "T0FAKE");
+                *seen_prepared_clone.lock().unwrap() = Some((
+                    prepared.request.method.clone(),
+                    prepared.request.params.clone(),
+                ));
+                Ok(WriteReceipt {
+                    action: "send".into(),
+                    channel: Some("C0FAKEGEN".into()),
+                    ts: Some("1700000999.000001".into()),
+                    permalink: Some(
+                        "https://fake.slack.com/archives/C0FAKEGEN/p1700000999000001".into(),
+                    ),
+                    ..Default::default()
+                })
+            },
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(result.ts, "1700000999.000001");
+        assert_eq!(
+            result.permalink.as_deref(),
+            Some("https://fake.slack.com/archives/C0FAKEGEN/p1700000999000001")
+        );
+        assert_eq!(confirmer.calls().len(), 1);
+        assert_eq!(confirmer.calls()[0].text, "hello <@U0FAKE2>");
+        assert_eq!(
+            confirmer.calls()[0].thread_ts.as_deref(),
+            Some("1700000002.000000")
+        );
+        assert_eq!(session_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(seen_team.lock().unwrap().as_deref(), Some("T0FAKE"));
+        assert_eq!(execute_calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let (method, params) = seen_prepared.lock().unwrap().clone().unwrap();
+        assert_eq!(method, "chat.postMessage");
+        assert_eq!(params.get("channel").map(String::as_str), Some("C0FAKEGEN"));
+        assert_eq!(
+            params.get("text").map(String::as_str),
+            Some("hello <@U0FAKE2>")
+        );
+        assert_eq!(
+            params.get("thread_ts").map(String::as_str),
+            Some("1700000002.000000")
+        );
+        let entries = ActionLog::new(&runtime.agent_log_path).entries(10).unwrap();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].team_id, "T0FAKE");
+        assert_eq!(entries[0].action, "send");
+        assert_eq!(entries[0].targets, vec!["C0FAKEGEN"]);
+        assert_eq!(entries[0].outcome, "accepted");
+
+        std::fs::write(&runtime.agent_config_path, "signature = \"via mcp\"\n").unwrap();
+        let sig_confirmer = FakeConfirmer::new(Ok(Decision::Send));
+        let sig_runtime = SendRuntime {
+            confirmer: sig_confirmer.clone(),
+            ..runtime
+        };
+        let sig_result = send_message_with(
+            &store,
+            "T0FAKE",
+            &SendMessageArgs {
+                channel: "general".into(),
+                text: "signed hello".into(),
+                thread_ts: None,
+            },
+            &sig_runtime,
+            |team| async move { Ok(fake_session(&team)) },
+            |prepared, _session| async move {
+                assert_eq!(
+                    prepared.request.params.get("text").map(String::as_str),
+                    Some("signed hello\n\nvia mcp")
+                );
+                Ok(WriteReceipt {
+                    action: "send".into(),
+                    channel: Some("C0FAKEGEN".into()),
+                    ts: Some("1700000999.000002".into()),
+                    permalink: None,
+                    ..Default::default()
+                })
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(sig_result.ts, "1700000999.000002");
+        assert_eq!(sig_confirmer.calls()[0].text, "signed hello\n\nvia mcp");
+    }
+
+    #[tokio::test]
+    async fn send_message_allow_rule_for_another_channel_refuses_after_confirmation() {
+        let store = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("agent.toml");
+        std::fs::write(
+            &config_path,
+            "[[allow]]\nteam = \"T0FAKE\"\nchannels = [\"C0FAKEDEV1\"]\nactions = [\"send\"]\n",
+        )
+        .unwrap();
+        let confirmer = FakeConfirmer::new(Ok(Decision::Send));
+        let runtime = send_runtime(&dir, confirmer.clone());
+        let session_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let execute_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let session_calls_clone = session_calls.clone();
+        let execute_calls_clone = execute_calls.clone();
+
+        let err = send_message_with(
+            &store,
+            "T0FAKE",
+            &SendMessageArgs {
+                channel: "general".into(),
+                text: "blocked by policy".into(),
+                thread_ts: None,
+            },
+            &runtime,
+            move |team| async move {
+                session_calls_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(fake_session(&team))
+            },
+            move |_prepared, _session| async move {
+                execute_calls_clone.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(WriteReceipt::default())
+            },
+        )
+        .await
+        .unwrap_err();
+
+        assert!(matches!(err, ToolError::Forbidden(_)), "{err}");
+        assert_eq!(confirmer.calls().len(), 1);
+        assert_eq!(session_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(execute_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(ActionLog::new(&runtime.agent_log_path)
+            .entries(10)
+            .unwrap()
+            .is_empty());
+
+        let allowed = send_message_with(
+            &store,
+            "T0FAKE",
+            &SendMessageArgs {
+                channel: "dev-alpha".into(),
+                text: "allowed by policy".into(),
+                thread_ts: None,
+            },
+            &runtime,
+            |team| async move { Ok(fake_session(&team)) },
+            |_prepared, _session| async move {
+                Ok(WriteReceipt {
+                    action: "send".into(),
+                    channel: Some("C0FAKEDEV1".into()),
+                    ts: Some("1700000999.000010".into()),
+                    permalink: None,
+                    ..Default::default()
+                })
+            },
+        )
+        .await
+        .unwrap();
+        assert_eq!(allowed.ts, "1700000999.000010");
+    }
+
+    #[tokio::test]
+    async fn send_message_rejects_empty_and_overlong_text_before_dialog() {
+        let store = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let confirmer = FakeConfirmer::new(Ok(Decision::Send));
+        let runtime = send_runtime(&dir, confirmer.clone());
+        let session_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let execute_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+        for (text, thread_ts) in [
+            (String::new(), None),
+            ("   \n\t  ".into(), None),
+            ("a".repeat(MAX_SEND_TEXT_CHARS + 1), None),
+            ("я".repeat(MAX_SEND_TEXT_CHARS + 1), None),
+            ("ok".into(), Some("bad-ts".into())),
+        ] {
+            let s_calls = session_calls.clone();
+            let e_calls = execute_calls.clone();
+            let err = send_message_with(
+                &store,
+                "T0FAKE",
+                &SendMessageArgs {
+                    channel: "general".into(),
+                    text,
+                    thread_ts,
+                },
+                &runtime,
+                move |team| async move {
+                    s_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(fake_session(&team))
+                },
+                move |_prepared, _session| async move {
+                    e_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(WriteReceipt::default())
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(err, ToolError::Validation(_)), "{err}");
+        }
+
+        assert!(confirmer.calls().is_empty());
+        assert_eq!(session_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(execute_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(!runtime.agent_log_path.exists());
+
+        let exact_limit_confirmer = FakeConfirmer::new(Ok(Decision::Cancel));
+        let exact_runtime = send_runtime(&dir, exact_limit_confirmer.clone());
+        let err = send_message_with(
+            &store,
+            "T0FAKE",
+            &SendMessageArgs {
+                channel: "general".into(),
+                text: "a".repeat(MAX_SEND_TEXT_CHARS),
+                thread_ts: None,
+            },
+            &exact_runtime,
+            |team| async move { Ok(fake_session(&team)) },
+            |_prepared, _session| async move { Ok(WriteReceipt::default()) },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, ToolError::Confirmation(_)), "{err}");
+        assert_eq!(exact_limit_confirmer.calls().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn send_message_rejects_ambiguous_or_unknown_channel_before_dialog() {
+        let store = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let confirmer = FakeConfirmer::new(Ok(Decision::Send));
+        let runtime = send_runtime(&dir, confirmer.clone());
+        let session_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let execute_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+        for channel in ["dev", "gen"] {
+            let s_calls = session_calls.clone();
+            let e_calls = execute_calls.clone();
+            let err = send_message_with(
+                &store,
+                "T0FAKE",
+                &SendMessageArgs {
+                    channel: channel.into(),
+                    text: "hello".into(),
+                    thread_ts: None,
+                },
+                &runtime,
+                move |team| async move {
+                    s_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(fake_session(&team))
+                },
+                move |_prepared, _session| async move {
+                    e_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(WriteReceipt::default())
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(err, ToolError::Ambiguous(_)), "{channel}: {err}");
+        }
+
+        let s_calls = session_calls.clone();
+        let e_calls = execute_calls.clone();
+        let unknown = send_message_with(
+            &store,
+            "T0FAKE",
+            &SendMessageArgs {
+                channel: "missing-channel-999".into(),
+                text: "secret-text-999".into(),
+                thread_ts: None,
+            },
+            &runtime,
+            move |team| async move {
+                s_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(fake_session(&team))
+            },
+            move |_prepared, _session| async move {
+                e_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(WriteReceipt::default())
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(unknown, ToolError::NotFound(_)), "{unknown}");
+        assert!(!unknown.to_string().contains("missing-channel-999"));
+        assert!(!unknown.to_string().contains("secret-text-999"));
+
+        assert!(confirmer.calls().is_empty());
+        assert_eq!(session_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(execute_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(!runtime.agent_log_path.exists());
+    }
+
+    #[tokio::test]
+    async fn send_message_fails_closed_on_non_macos_and_dialog_errors() {
+        let store = fixture();
+        let dir = tempfile::tempdir().unwrap();
+        let session_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let execute_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+
+        let non_macos_runtime = send_runtime(
+            &dir,
+            Arc::new(crate::confirm::MacDialog::for_platform(false)),
+        );
+        let s_calls = session_calls.clone();
+        let e_calls = execute_calls.clone();
+        let err = send_message_with(
+            &store,
+            "T0FAKE",
+            &SendMessageArgs {
+                channel: "general".into(),
+                text: "hello".into(),
+                thread_ts: None,
+            },
+            &non_macos_runtime,
+            move |team| async move {
+                s_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(fake_session(&team))
+            },
+            move |_prepared, _session| async move {
+                e_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(WriteReceipt::default())
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, ToolError::Confirmation(_)), "{err}");
+        assert!(err.to_string().contains("macOS"), "{err}");
+
+        for dialog_err in [
+            crate::confirm::ConfirmError::OsascriptMissing,
+            crate::confirm::ConfirmError::NonZeroExit,
+            crate::confirm::ConfirmError::UnexpectedOutput,
+        ] {
+            let confirmer = FakeConfirmer::new(Err(dialog_err));
+            let runtime = send_runtime(&dir, confirmer);
+            let s_calls = session_calls.clone();
+            let e_calls = execute_calls.clone();
+            let err = send_message_with(
+                &store,
+                "T0FAKE",
+                &SendMessageArgs {
+                    channel: "general".into(),
+                    text: "hello".into(),
+                    thread_ts: None,
+                },
+                &runtime,
+                move |team| async move {
+                    s_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(fake_session(&team))
+                },
+                move |_prepared, _session| async move {
+                    e_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    Ok(WriteReceipt::default())
+                },
+            )
+            .await
+            .unwrap_err();
+            assert!(matches!(err, ToolError::Confirmation(_)), "{err}");
+        }
+
+        assert_eq!(session_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(execute_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(!non_macos_runtime.agent_log_path.exists());
     }
 }

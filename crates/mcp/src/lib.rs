@@ -1,6 +1,7 @@
+pub mod confirm;
 pub mod tools;
 
-use flek_core::store::Store;
+use flek_core::{auth, store::Store, writes::WriteSession};
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
     model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig},
@@ -9,13 +10,15 @@ use rmcp::{
     transport::stdio,
     ServerHandler, ServiceExt,
 };
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 use thiserror::Error;
 
 #[derive(Debug, Default, Clone)]
 pub struct ServeOptions {
     pub db: Option<PathBuf>,
     pub team: Option<String>,
+    pub agent_config: Option<PathBuf>,
+    pub agent_log: Option<PathBuf>,
 }
 
 #[derive(Debug, Error)]
@@ -32,14 +35,26 @@ pub enum Error {
 struct FlekServer {
     store: Store,
     team: Option<String>,
+    agent_config: Option<PathBuf>,
+    agent_log: Option<PathBuf>,
+    confirmer: Arc<dyn confirm::Confirmer>,
     tool_router: ToolRouter<Self>,
 }
 
 impl FlekServer {
-    fn new(store: Store, team: Option<String>) -> Self {
+    fn new(
+        store: Store,
+        team: Option<String>,
+        agent_config: Option<PathBuf>,
+        agent_log: Option<PathBuf>,
+        confirmer: Arc<dyn confirm::Confirmer>,
+    ) -> Self {
         Self {
             store,
             team,
+            agent_config,
+            agent_log,
+            confirmer,
             tool_router: Self::tool_router(),
         }
     }
@@ -182,6 +197,75 @@ impl FlekServer {
             Err(err) => tool_error(err),
         }
     }
+
+    #[tool(
+        name = "send_message",
+        description = "Sends a Slack message as the user after the user confirms in a native dialog; the dialog shows the exact text.",
+        annotations(
+            read_only_hint = false,
+            destructive_hint = false,
+            idempotent_hint = false,
+            open_world_hint = true
+        )
+    )]
+    async fn send_message(
+        &self,
+        Parameters(args): Parameters<tools::SendMessageArgs>,
+    ) -> CallToolResult {
+        if let Err(err) = tools::validate_send_message(&args) {
+            return tool_error(err);
+        }
+        let store = self.store.clone();
+        let requested_team = self.team.clone();
+        let team = match tokio::task::spawn_blocking(move || {
+            tools::resolve_team(&store, requested_team.as_deref())
+        })
+        .await
+        {
+            Ok(Ok(team)) => team,
+            Ok(Err(err)) => return tool_error(err),
+            Err(_) => {
+                return CallToolResult::error(vec![ContentBlock::text("database task failed")])
+            }
+        };
+        let agent_config_path = match self
+            .agent_config
+            .clone()
+            .map(Ok)
+            .unwrap_or_else(flek_core::agent::default_config_path)
+        {
+            Ok(path) => path,
+            Err(err) => return tool_error(tools::ToolError::from_send_core(err)),
+        };
+        let agent_log_path = match self
+            .agent_log
+            .clone()
+            .map(Ok)
+            .unwrap_or_else(flek_core::agent::default_log_path)
+        {
+            Ok(path) => path,
+            Err(err) => return tool_error(tools::ToolError::from_send_core(err)),
+        };
+        let runtime = tools::SendRuntime {
+            agent_config_path,
+            agent_log_path,
+            confirmer: self.confirmer.clone(),
+        };
+        match tools::send_message(&self.store, &team, &args, &runtime, |team_id| async move {
+            let creds = auth::CredentialStore::keychain();
+            let session = auth::resolve_session(&creds, Some(&team_id)).await?;
+            Ok(WriteSession {
+                client: session.client()?,
+                team_id: session.identity.team_id.clone(),
+                user_id: session.identity.user_id.clone(),
+            })
+        })
+        .await
+        {
+            Ok(sent) => json_result(&sent),
+            Err(err) => tool_error(err),
+        }
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -198,10 +282,16 @@ pub async fn serve(options: ServeOptions) -> Result<(), Error> {
         None => flek_core::store::default_path()?,
     };
     let store = Store::open(&path)?;
-    let service = FlekServer::new(store, options.team)
-        .serve(stdio())
-        .await
-        .map_err(Box::new)?;
+    let service = FlekServer::new(
+        store,
+        options.team,
+        options.agent_config,
+        options.agent_log,
+        Arc::new(confirm::MacDialog::new()),
+    )
+    .serve(stdio())
+    .await
+    .map_err(Box::new)?;
     match service.waiting().await? {
         QuitReason::JoinError(err) => Err(Error::Join(err)),
         _ => Ok(()),
@@ -217,18 +307,33 @@ mod tests {
     #[test]
     fn server_info_advertises_flek_and_tools_capability() {
         let store = Store::open_in_memory().unwrap();
-        let info = FlekServer::new(store, None).get_info();
+        let info = FlekServer::new(
+            store,
+            None,
+            None,
+            None,
+            Arc::new(confirm::MacDialog::for_platform(false)),
+        )
+        .get_info();
         assert_eq!(info.server_info.name, "flek");
         assert_eq!(info.server_info.version, env!("CARGO_PKG_VERSION"));
         assert!(info.capabilities.tools.is_some());
     }
 
     #[tokio::test]
-    async fn server_handles_initialize_and_lists_four_read_tools() {
+    async fn server_handles_initialize_and_lists_five_tools() {
         let store = Store::open_in_memory().unwrap();
         let (server_io, client_io) = tokio::io::duplex(16384);
         let server = tokio::spawn(async move {
-            let service = FlekServer::new(store, None).serve(server_io).await?;
+            let service = FlekServer::new(
+                store,
+                None,
+                None,
+                None,
+                Arc::new(confirm::MacDialog::for_platform(false)),
+            )
+            .serve(server_io)
+            .await?;
             let quit = service.waiting().await.expect("server task panicked");
             Ok::<_, ServerInitializeError>(quit)
         });
@@ -298,7 +403,13 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            vec!["list_channels", "read_channel", "read_thread", "search"]
+            vec![
+                "list_channels",
+                "read_channel",
+                "read_thread",
+                "search",
+                "send_message"
+            ]
         );
 
         let call_empty = rmcp::serde_json::json!({
