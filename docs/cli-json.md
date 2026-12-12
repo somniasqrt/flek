@@ -80,6 +80,7 @@ Slack timestamps are strings; do not convert them to floating point.
 | `edited` | boolean |
 | `deleted` | boolean |
 | `hidden_by_limit` | boolean |
+| `archive_state` | `"live"` or `"archived"`; derived from the team's observed `history_floor_ts` minus 86400 seconds (`"live"` when no floor is known); distinct from search's `source` (`"local" \| "remote" \| "both"`) |
 | `files` | File[]; empty if no attachments |
 | `reactions` | Reaction[]; empty if none, ordered by name |
 | `permalink` | string or null if the team's URL is unknown |
@@ -253,7 +254,7 @@ clap's first diagnostic line without ANSI styling (for example,
 | 5 | `auth` | no session, Keychain/import failure, `invalid_auth`, `token_revoked`, `not_authed` |
 | 6 | `rate_limited` | exhausted rate limiting (`429`, `ratelimited`, `rate_limited`); existing API retry behavior still applies |
 | 7 | `network` | transport error, HTTP failure, websocket or other Slack API error |
-| 8 | `forbidden` | the write guard denied the action: no `--yes` and no matching allow rule in `agent.toml` (or the session belongs to another team). Nothing was sent or logged |
+| 8 | `forbidden` | the write guard denied the action: no `--yes` and no matching allow rule in `agent.toml` (or the session belongs to another team), or the target message/thread root is in the read-only archive. Nothing was sent or logged |
 | 9 | `timeout` | `flek wait --timeout` elapsed with no reply |
 
 ## Command schema (M8.8.1)

@@ -841,3 +841,40 @@ fn forward_is_guarded_and_dry_runs_offline() {
     assert_eq!(env.fail(&dry, 3)["code"], "not_found");
     assert!(!env.path("log.db").exists());
 }
+
+#[test]
+fn archived_messages_are_refused_before_policy_audit_or_session() {
+    let env = Env::new();
+    with_messages(&env);
+    Store::open(&env.path("fixture.db"))
+        .unwrap()
+        .with_conn(|c| {
+            c.execute(
+                "UPDATE teams SET history_floor_ts = '1700200000.000000' WHERE id = 'T1'",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+    let expected = "message is in the archive; Slack no longer returns it, so it cannot be changed";
+    for args in [
+        &["--yes", "react", "general", TS, "--emoji", "tada"][..],
+        &["--yes", "unreact", "general", TS, "--emoji", "tada"],
+        &["--yes", "edit", "general", TS, "--text", "fake text"],
+        &["--yes", "delete", "general", TS],
+        &["--yes", "pin", "general", TS],
+        &["--yes", "unpin", "general", TS],
+        &["--yes", "save", "general", TS],
+        &["--yes", "forward", "general", TS, "--to", "random"],
+        &["--yes", "send", "general", "fake text", "--thread", TS],
+    ] {
+        let err = env.fail(args, 8);
+        assert_eq!(err["code"], "forbidden", "{args:?}");
+        assert_eq!(err["message"], expected, "{args:?}");
+        assert!(!err["message"].as_str().unwrap().contains(TS));
+        assert!(!err["message"].as_str().unwrap().contains("agent.toml"));
+    }
+    assert!(env.ok(&["--dry-run", "mark-read", "general", TS])["dry_run"] == true);
+    assert!(env.ok(&["--dry-run", "send", "general", "fake text"])["dry_run"] == true);
+    assert!(!env.path("log.db").exists());
+}

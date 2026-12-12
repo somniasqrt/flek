@@ -41,6 +41,7 @@ const MIGRATIONS: &[(u32, &str)] = &[
     (25, include_str!("migrations/0025_message_search_cover.sql")),
     (26, include_str!("migrations/0026_deleted_files.sql")),
     (27, include_str!("migrations/0027_mention_counts.sql")),
+    (28, include_str!("migrations/0028_history_floor.sql")),
 ];
 
 /// Latest schema version this build knows.

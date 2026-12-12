@@ -52,6 +52,7 @@ impl ToolError {
             }
             flek_core::Error::NotFound(_) => Self::NotFound(redact_credentials(&err.to_string())),
             flek_core::Error::Usage(_) => Self::Validation(redact_credentials(&err.to_string())),
+            flek_core::Error::ArchivedMessage => Self::Forbidden(err.to_string()),
             flek_core::Error::Sqlite(_) => Self::Storage("local database error".into()),
             flek_core::Error::Io(_) => Self::Storage("local storage I/O error".into()),
             flek_core::Error::Json(_) => Self::Storage("local data encoding error".into()),
@@ -102,6 +103,7 @@ impl ToolError {
             flek_core::Error::Forbidden => {
                 Self::Forbidden("message not sent: forbidden by policy".into())
             }
+            flek_core::Error::ArchivedMessage => Self::Forbidden(err.to_string()),
             flek_core::Error::Slack { ref code, .. }
                 if code == "rate_limited" || code == "ratelimited" =>
             {
@@ -1495,5 +1497,56 @@ mod tests {
         assert_eq!(session_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert_eq!(execute_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
         assert!(!non_macos_runtime.agent_log_path.exists());
+    }
+
+    #[tokio::test]
+    async fn send_message_refuses_archived_thread_root_before_dialog() {
+        let store = fixture();
+        store
+            .with_conn(|conn| {
+                conn.execute(
+                    "UPDATE teams SET history_floor_ts = '1700200000.000000' WHERE id = 'T0FAKE'",
+                    [],
+                )?;
+                Ok(())
+            })
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let confirmer = FakeConfirmer::new(Ok(Decision::Send));
+        let runtime = send_runtime(&dir, confirmer.clone());
+        let session_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let execute_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let s_calls = session_calls.clone();
+        let e_calls = execute_calls.clone();
+
+        let err = send_message_with(
+            &store,
+            "T0FAKE",
+            &SendMessageArgs {
+                channel: "general".into(),
+                text: "fake text".into(),
+                thread_ts: Some("1700000002.000000".into()),
+            },
+            &runtime,
+            move |team| async move {
+                s_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(fake_session(&team))
+            },
+            move |_prepared, _session| async move {
+                e_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Ok(WriteReceipt::default())
+            },
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, ToolError::Forbidden(_)), "{err}");
+        assert_eq!(
+            err.to_string(),
+            "message is in the archive; Slack no longer returns it, so it cannot be changed"
+        );
+        assert!(confirmer.calls().is_empty());
+        assert_eq!(session_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert_eq!(execute_calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+        assert!(!runtime.agent_log_path.exists());
     }
 }

@@ -16,6 +16,7 @@
   },
   "messages": [
     {
+      "archive_state": "live",
       "conversation": "general",
       "conversation_id": "C1",
       "datetime": "2023-11-14T22:13:20.123456Z",
@@ -34,6 +35,7 @@
       "user_id": null
     },
     {
+      "archive_state": "live",
       "conversation": "general",
       "conversation_id": "C1",
       "datetime": "2023-11-14T22:13:21.000001Z",

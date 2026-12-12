@@ -69,6 +69,7 @@ pub struct Message {
     pub edited: bool,
     pub deleted: bool,
     pub hidden_by_limit: bool,
+    pub archive_state: crate::archive::ArchiveState,
     pub files: Vec<File>,
     pub reactions: Vec<Reaction>,
     pub permalink: Option<String>,
@@ -88,7 +89,7 @@ pub fn messages(conn: &Connection, keys: &[(String, String)]) -> Result<Vec<Mess
         "
             SELECT m.thread_ts, m.reply_count, m.user_id, COALESCE(NULLIF(u.display_name, ''), u.name,
                     m.author_name), COALESCE(m.text, ''), m.edited_ts IS NOT NULL, m.deleted, m.hidden_by_limit,
-                COALESCE(c.label, c.name, c.id), t.url, m.conversation_id, m.ts, mp.permalink
+                COALESCE(c.label, c.name, c.id), t.url, m.conversation_id, m.ts, mp.permalink, c.team_id
             FROM json_each(?1) k
             JOIN messages m ON m.conversation_id = json_extract(k.value, '$[0]')
             AND m.ts = json_extract(k.value, '$[1]')
@@ -99,13 +100,14 @@ pub fn messages(conn: &Connection, keys: &[(String, String)]) -> Result<Vec<Mess
             ORDER BY CAST (k.KEY AS INTEGER)
         ",
     )?;
-    let mut rows = stmt
+    let raw_rows = stmt
         .query_map([&keys], |r| {
             let conversation_id: String = r.get(10)?;
             let ts: String = r.get(11)?;
             let thread_ts = r.get::<_, Option<String>>(0)?.filter(|t| t != &ts);
             let url: Option<String> = r.get(9)?;
             let cached: Option<String> = r.get(12)?;
+            let team_id: String = r.get(13)?;
             let permalink = cached.or_else(|| {
                 url.filter(|u| !u.is_empty()).map(|url| {
                     let mut link = format!(
@@ -120,26 +122,37 @@ pub fn messages(conn: &Connection, keys: &[(String, String)]) -> Result<Vec<Mess
                     link
                 })
             });
-            Ok(Message {
-                conversation_id,
-                conversation: r.get(8)?,
-                ts: ts.clone(),
-                datetime: datetime(&ts).unwrap_or_default(),
-                thread_ts,
-                reply_count: r.get(1)?,
-                user_id: r.get(2)?,
-                user: r.get(3)?,
-                text: r.get(4)?,
-                text_resolved: String::new(),
-                edited: r.get(5)?,
-                deleted: r.get(6)?,
-                hidden_by_limit: r.get(7)?,
-                files: Vec::new(),
-                reactions: Vec::new(),
-                permalink,
-            })
+            Ok((
+                Message {
+                    conversation_id,
+                    conversation: r.get(8)?,
+                    ts: ts.clone(),
+                    datetime: datetime(&ts).unwrap_or_default(),
+                    thread_ts,
+                    reply_count: r.get(1)?,
+                    user_id: r.get(2)?,
+                    user: r.get(3)?,
+                    text: r.get(4)?,
+                    text_resolved: String::new(),
+                    edited: r.get(5)?,
+                    deleted: r.get(6)?,
+                    hidden_by_limit: r.get(7)?,
+                    archive_state: crate::archive::ArchiveState::Live,
+                    files: Vec::new(),
+                    reactions: Vec::new(),
+                    permalink,
+                },
+                team_id,
+            ))
         })?
         .collect::<std::result::Result<Vec<_>, _>>()?;
+    drop(stmt);
+    let mut rows = Vec::with_capacity(raw_rows.len());
+    for (mut message, team_id) in raw_rows {
+        message.archive_state =
+            crate::archive::archive_state(conn, &team_id, &message.conversation_id, &message.ts)?;
+        rows.push(message);
+    }
     let positions: BTreeMap<_, _> = rows
         .iter()
         .enumerate()

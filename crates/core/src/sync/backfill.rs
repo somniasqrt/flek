@@ -154,6 +154,7 @@ pub async fn backfill_conversation(
     };
     let mut cursor = None;
     let mut latest = state.oldest_ts.clone();
+    let mut pass_oldest: Option<String> = None;
     while !state.complete && pages_left > 0 {
         pages_left -= 1;
         if cursor.is_none() {
@@ -173,22 +174,56 @@ pub async fn backfill_conversation(
         if let Some(min) = page.present_ts().min() {
             state.oldest_ts = Some(min.to_owned());
         }
+        for ts in page.present_ts() {
+            if let Some(parsed) = crate::archive::parse_ts(ts) {
+                let is_older = pass_oldest
+                    .as_deref()
+                    .and_then(crate::archive::parse_ts)
+                    .is_none_or(|cur| parsed < cur);
+                if is_older {
+                    pass_oldest = Some(ts.to_owned());
+                }
+            }
+        }
         if state.newest_ts.is_none() {
             state.newest_ts = page.present_ts().map(str::to_owned).max();
         }
-        // An empty page means nothing older is left, whatever has_more says.
-        // Nothing is marked deleted on this path, so ending here loses nothing.
         let no_identity = page.present_ts().next().is_none();
         cursor = page.next_cursor.clone();
-        // Cursor pagination still advances past pages with no readable ts.
-        // Without either a cursor or an identity there is no safe next bound.
         state.complete = !page.has_more || (no_identity && (!page.incomplete || cursor.is_none()));
         stats.pages += 1;
         stats.messages += page.messages.len();
-        save_page(store, conversation_id, &page.messages, Some(&state)).await?;
+        let floor_update = if !page.has_more && state.complete {
+            Some(pass_oldest.clone().or_else(|| state.oldest_ts.clone()))
+        } else {
+            None
+        };
+        save_backfill_page(store, conversation_id, &page.messages, &state, floor_update).await?;
     }
     stats.complete = state.complete;
     Ok(stats)
+}
+
+async fn save_backfill_page(
+    store: &Store,
+    conversation_id: &str,
+    page: &[Message],
+    state: &SyncState,
+    live_floor: Option<Option<String>>,
+) -> Result<()> {
+    let rows: Vec<MessageRow> = page.iter().map(to_row).collect();
+    let id = conversation_id.to_owned();
+    let state = state.clone();
+    store
+        .call(move |c| {
+            messages::upsert_messages(c, &id, &rows)?;
+            messages::set_sync_state(c, &id, &state)?;
+            if let Some(candidate) = live_floor {
+                crate::archive::record_live_floor_candidate(c, &id, candidate.as_deref())?;
+            }
+            Ok(())
+        })
+        .await
 }
 
 pub(crate) async fn save_page(

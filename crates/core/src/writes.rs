@@ -46,12 +46,20 @@ pub struct MessageInput {
     pub post_at: Option<i64>,
 }
 
+#[derive(Clone)]
+enum ArchiveTarget {
+    Message { channel: String, ts: String },
+    Thread { channel: String, root_ts: String },
+}
+
 #[derive(Serialize)]
 pub struct PreparedWrite {
     pub action: ActionDescriptor,
     pub request: WriteRequest,
     pub no_op: bool,
     pub warning: Option<&'static str>,
+    #[serde(skip)]
+    archive_target: Option<ArchiveTarget>,
 }
 
 /// Receipt fields are remote identity plus locally read authoritative views.
@@ -150,6 +158,9 @@ impl PreparedWrite {
                 "invalid thread timestamp or broadcast without thread".into(),
             ));
         }
+        if let Some(thread) = input.thread_ts.as_deref() {
+            crate::archive::require_live_thread(c, team, &channel, thread)?;
+        }
         if let Some(at) = input.post_at {
             validate_schedule(at, chrono::Utc::now().timestamp())?;
         }
@@ -192,6 +203,13 @@ impl PreparedWrite {
                 .params
                 .insert("blocks".into(), serde_json::to_string(&blocks)?);
         }
+        let archive_target = input
+            .thread_ts
+            .as_ref()
+            .map(|root_ts| ArchiveTarget::Thread {
+                channel: channel.clone(),
+                root_ts: root_ts.clone(),
+            });
         if let Some(thread) = input.thread_ts {
             request.params.insert("thread_ts".into(), thread);
         }
@@ -207,7 +225,15 @@ impl PreparedWrite {
                 .params
                 .insert("client_msg_id".into(), api::chat::new_client_msg_id());
         }
-        Self::new(name, team, vec![channel], request, false, None)
+        Self::new(
+            name,
+            team,
+            vec![channel],
+            request,
+            false,
+            None,
+            archive_target,
+        )
     }
 
     pub fn message_action(
@@ -262,6 +288,15 @@ impl PreparedWrite {
             }
             request.params.insert("name".into(), name.into());
         }
+        let archive_target = if matches!(action, MessageAction::MarkRead) {
+            None
+        } else {
+            crate::archive::require_live(c, team, channel, &parsed.ts)?;
+            Some(ArchiveTarget::Message {
+                channel: channel.clone(),
+                ts: parsed.ts.clone(),
+            })
+        };
         let no_op = matches!(action, MessageAction::MarkRead)
             && c.query_row(
                 "SELECT last_read >= ?2 FROM conversations WHERE id = ?1",
@@ -278,6 +313,7 @@ impl PreparedWrite {
             request,
             no_op,
             warning,
+            archive_target,
         )
     }
 
@@ -316,6 +352,7 @@ impl PreparedWrite {
             .flatten()
             .ok_or_else(|| Error::NotFound("No stored self identity; sync first".into()))?;
         crate::store::messages::require_own_message(c, team, &user, &channel, &ts)?;
+        crate::archive::require_live(c, team, &channel, &ts)?;
         let request = if delete {
             WriteRequest::new("chat.delete", &[("channel", &channel), ("ts", &ts)])
         } else {
@@ -329,6 +366,10 @@ impl PreparedWrite {
                 &[("channel", &channel), ("ts", &ts), ("text", &text)],
             )
         };
+        let archive_target = Some(ArchiveTarget::Message {
+            channel: channel.clone(),
+            ts,
+        });
         Self::new(
             if delete { "delete" } else { "edit" },
             team,
@@ -336,6 +377,7 @@ impl PreparedWrite {
             request,
             false,
             None,
+            archive_target,
         )
     }
 
@@ -355,6 +397,7 @@ impl PreparedWrite {
         let source = references::message_reference(c, team, reference, ts)?;
         exact_channel(c, team, &source.conversation_id)?;
         crate::store::message_actions::require_message(c, &source.conversation_id, &source.ts)?;
+        crate::archive::require_live(c, team, &source.conversation_id, &source.ts)?;
         let destination = exact_channel(c, team, destination)?;
         let link =
             crate::store::message_actions::permalink(c, &source.conversation_id, &source.ts)?
@@ -380,7 +423,19 @@ impl PreparedWrite {
                 ("client_msg_id", &api::chat::new_client_msg_id()),
             ],
         );
-        Self::new("forward", team, vec![destination], request, false, None)
+        let archive_target = Some(ArchiveTarget::Message {
+            channel: source.conversation_id,
+            ts: source.ts,
+        });
+        Self::new(
+            "forward",
+            team,
+            vec![destination],
+            request,
+            false,
+            None,
+            archive_target,
+        )
     }
 
     pub fn dm(c: &Connection, team: &str, people: &[String]) -> Result<Self> {
@@ -410,7 +465,19 @@ impl PreparedWrite {
             ),
             false,
             None,
+            None,
         )
+    }
+
+    pub(crate) fn from_action(action: ActionDescriptor, request: WriteRequest) -> Result<Self> {
+        action.validate()?;
+        Ok(Self {
+            action,
+            request,
+            no_op: false,
+            warning: None,
+            archive_target: None,
+        })
     }
 
     fn new(
@@ -420,6 +487,7 @@ impl PreparedWrite {
         request: WriteRequest,
         no_op: bool,
         warning: Option<&'static str>,
+        archive_target: Option<ArchiveTarget>,
     ) -> Result<Self> {
         let action = ActionDescriptor {
             action: name.into(),
@@ -432,7 +500,25 @@ impl PreparedWrite {
             request,
             no_op,
             warning,
+            archive_target,
         })
+    }
+
+    async fn check_archive(&self, store: &Store) -> Result<()> {
+        let Some(target) = self.archive_target.clone() else {
+            return Ok(());
+        };
+        let team = self.action.team_id.clone();
+        store
+            .read(move |c| match target {
+                ArchiveTarget::Message { channel, ts } => {
+                    crate::archive::require_live(c, &team, &channel, &ts)
+                }
+                ArchiveTarget::Thread { channel, root_ts } => {
+                    crate::archive::require_live_thread(c, &team, &channel, &root_ts)
+                }
+            })
+            .await
     }
 
     /// Execute exactly the prepared form; authentication fields are transport-owned.
@@ -443,6 +529,7 @@ impl PreparedWrite {
         store: &Store,
         user: &str,
     ) -> Result<WriteReceipt> {
+        self.check_archive(store).await?;
         if self.action.action == "schedule" {
             let at = self.request.params["post_at"]
                 .parse()
@@ -735,6 +822,7 @@ impl PreparedWrite {
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = Result<WriteSession>>,
     {
+        self.check_archive(store).await?;
         guarded(
             log,
             config,
@@ -757,6 +845,7 @@ impl PreparedWrite {
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = Result<WriteSession>>,
     {
+        self.check_archive(store).await?;
         guarded_confirmed(log, config, &self.action, session, |session| async move {
             self.execute(&session.client, store, &session.user_id).await
         })
@@ -902,6 +991,9 @@ impl PreparedUpload {
         {
             return Err(Error::Usage("invalid thread timestamp".into()));
         }
+        if let Some(thread) = thread_ts.as_deref() {
+            crate::archive::require_live_thread(c, team, &channel, thread)?;
+        }
         let metadata = std::fs::metadata(path)?;
         if !metadata.is_file() {
             return Err(Error::Usage("upload requires a regular file".into()));
@@ -969,6 +1061,13 @@ impl PreparedUpload {
         F: FnOnce() -> Fut,
         Fut: std::future::Future<Output = Result<WriteSession>>,
     {
+        if let Some(thread) = self.upload.thread_ts.clone() {
+            let team = self.action.team_id.clone();
+            let channel = self.upload.channel.clone();
+            store
+                .read(move |c| crate::archive::require_live_thread(c, &team, &channel, &thread))
+                .await?;
+        }
         let reservation = log.reserve(config, &self.action, yes)?;
         let result = async {
             let mut upload = crate::sync::upload::Upload::from_path(&self.path).await?;

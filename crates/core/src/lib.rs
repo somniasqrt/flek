@@ -1,6 +1,7 @@
 //! Flek core: auth, Slack API, storage and sync. No UI dependencies.
 
 pub mod api;
+pub mod archive;
 pub mod auth;
 pub mod error;
 pub mod export;

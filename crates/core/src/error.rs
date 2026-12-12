@@ -19,6 +19,8 @@ pub enum Error {
     Timeout,
     #[error("operation forbidden")]
     Forbidden,
+    #[error("message is in the archive; Slack no longer returns it, so it cannot be changed")]
+    ArchivedMessage,
     #[error("Slack desktop app not found (looked in: {searched})")]
     DesktopNotFound { searched: String },
 
@@ -137,7 +139,7 @@ impl Error {
             Self::NotFound(_) => ErrorKind::NotFound,
             Self::Ambiguous { .. } | Self::TeamSelection(_) => ErrorKind::Ambiguous,
             Self::Usage(_) => ErrorKind::Usage,
-            Self::Forbidden => ErrorKind::Forbidden,
+            Self::Forbidden | Self::ArchivedMessage => ErrorKind::Forbidden,
             Self::Timeout => ErrorKind::Timeout,
             Self::WriteRejected { kind, .. } => *kind,
             Self::NoCredentials

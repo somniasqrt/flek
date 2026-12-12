@@ -72,7 +72,7 @@ fn offline_json_contracts() {
         channels,
         json!({"schema_version":1,"conversations":[conversation("C1","general",json!("1700000000.123456")),conversation("C2","general-help",Value::Null),conversation("C3","general-news",Value::Null)]})
     );
-    let message = json!({"conversation_id":"C1","conversation":"general","ts":"1700000000.123456","datetime":"2023-11-14T22:13:20.123456Z","thread_ts":null,"reply_count":0,"user_id":null,"user":null,"text":"hello offline","text_resolved":"hello offline","edited":false,"deleted":false,"hidden_by_limit":false,"files":[],"reactions":[],"permalink":"https://fake.slack.com/archives/C1/p1700000000123456"});
+    let message = json!({"conversation_id":"C1","conversation":"general","ts":"1700000000.123456","datetime":"2023-11-14T22:13:20.123456Z","thread_ts":null,"reply_count":0,"user_id":null,"user":null,"text":"hello offline","text_resolved":"hello offline","edited":false,"deleted":false,"hidden_by_limit":false,"archive_state":"live","files":[],"reactions":[],"permalink":"https://fake.slack.com/archives/C1/p1700000000123456"});
     assert_eq!(
         success(&path, &["history", "#general"]),
         json!({"schema_version":1,"conversation":channels["conversations"][0],"messages":[message],"next_cursor":null,"prev_cursor":null})

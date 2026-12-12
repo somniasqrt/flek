@@ -37,7 +37,11 @@ pub fn authorize(
             "Expected a Slack message timestamp (seconds.microseconds)".into(),
         ));
     }
-    store.with_read(|c| messages::require_own_message(c, team, user, channel, ts))
+    store.with_read(|c| {
+        let version = messages::require_own_message(c, team, user, channel, ts)?;
+        crate::archive::require_live(c, team, channel, ts)?;
+        Ok(version)
+    })
 }
 
 // Async writes keep even the ownership read off the runtime thread.
@@ -60,7 +64,11 @@ async fn authorize_async(
         ts.to_owned(),
     );
     store
-        .read(move |c| messages::require_own_message(c, &team, &user, &channel, &ts))
+        .read(move |c| {
+            let version = messages::require_own_message(c, &team, &user, &channel, &ts)?;
+            crate::archive::require_live(c, &team, &channel, &ts)?;
+            Ok(version)
+        })
         .await
 }
 
@@ -200,6 +208,10 @@ pub async fn pin(
     on: bool,
 ) -> Result<()> {
     require(store, id, ts).await?;
+    let (channel, stamp) = (id.to_owned(), ts.to_owned());
+    store
+        .read(move |c| crate::archive::require_live_for_conversation(c, &channel, &stamp))
+        .await?;
     let method = if on { "pins.add" } else { "pins.remove" };
     // Idempotent outcomes (`already_pinned`, `no_pin`) are folded into success there.
     WriteRequest::new(method, &[("channel", id), ("timestamp", ts)])
@@ -230,6 +242,10 @@ pub async fn save(
     on: bool,
 ) -> Result<()> {
     require(store, id, ts).await?;
+    let (channel, stamp) = (id.to_owned(), ts.to_owned());
+    store
+        .read(move |c| crate::archive::require_live_for_conversation(c, &channel, &stamp))
+        .await?;
     if let Some(client) = client {
         let method = if on { "stars.add" } else { "stars.remove" };
         match WriteRequest::new(method, &[("channel", id), ("timestamp", ts)])
@@ -287,14 +303,16 @@ pub async fn forward(
     comment: &str,
 ) -> Result<Sent> {
     require(store, source, ts).await?;
-    let (src, dest, team) = (
+    let (src, dest, team, stamp) = (
         source.to_owned(),
         destination.to_owned(),
         me.team_id.clone(),
+        ts.to_owned(),
     );
     let person = store.read(move |c| {
-        let source_team: String = c.query_row("SELECT team_id FROM conversations WHERE id=?1",[src],|r| r.get(0))?;
+        let source_team: String = c.query_row("SELECT team_id FROM conversations WHERE id=?1",[&src],|r| r.get(0))?;
         if source_team != team { return Err(Error::Forbidden); }
+        crate::archive::require_live(c, &team, &src, &stamp)?;
         let valid: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM conversations WHERE id=?1 AND team_id=?2 AND is_member=1 AND is_archived=0)",params![dest,team],|r| r.get(0))?;
         if valid { return Ok(false); }
         let person: bool = c.query_row("SELECT EXISTS(SELECT 1 FROM users WHERE id=?1 AND team_id=?2 AND deleted=0 AND is_bot=0)",params![dest,team],|r| r.get(0))?;

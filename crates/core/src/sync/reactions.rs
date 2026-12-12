@@ -16,6 +16,10 @@ pub async fn set(
     name: &str,
     on: bool,
 ) -> Result<Applied> {
+    let (ch, stamp) = (channel.to_owned(), ts.to_owned());
+    store
+        .read(move |c| crate::archive::require_live_for_conversation(c, &ch, &stamp))
+        .await?;
     client.set_message_reaction(channel, ts, name, on).await?;
     let event = if on {
         Event::ReactionAdded {

@@ -41,6 +41,13 @@ pub struct Sent {
 /// Posts `out` as the user and stores Slack's copy of it.
 /// `me` fills in the author when Slack's answer leaves it out.
 pub async fn send(client: &Client, store: &Store, me: &str, out: Outgoing) -> Result<Sent> {
+    let thread_ts = out.thread_ts.filter(|t| !t.is_empty());
+    if let Some(root) = thread_ts.clone() {
+        let channel = out.conversation_id.clone();
+        store
+            .read(move |c| crate::archive::require_live_thread_for_conversation(c, &channel, &root))
+            .await?;
+    }
     let client_msg_id = out
         .client_msg_id
         .filter(|id| !id.trim().is_empty())
@@ -50,7 +57,7 @@ pub async fn send(client: &Client, store: &Store, me: &str, out: Outgoing) -> Re
             channel: out.conversation_id.clone(),
             text: out.text,
             blocks: out.blocks,
-            thread_ts: out.thread_ts.filter(|t| !t.is_empty()),
+            thread_ts,
             reply_broadcast: out.broadcast,
             client_msg_id: client_msg_id.clone(),
         })

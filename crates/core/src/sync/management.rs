@@ -99,13 +99,7 @@ fn plan(
         team_id: team.into(),
         targets: vec![target.into()],
     };
-    action.validate()?;
-    Ok(PreparedWrite {
-        action,
-        request: WriteRequest::new(method, params),
-        no_op: false,
-        warning: None,
-    })
+    PreparedWrite::from_action(action, WriteRequest::new(method, params))
 }
 
 /// Resolve every target before session access; never silently fetch a directory.

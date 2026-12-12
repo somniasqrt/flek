@@ -38,8 +38,10 @@
   "results": [
     {
       "after": [],
+      "archive_state": "live",
       "before": [
         {
+          "archive_state": "live",
           "conversation": "general",
           "conversation_id": "C1",
           "datetime": "2023-11-14T22:13:20.123456Z",
@@ -91,6 +93,7 @@
     {
       "after": [
         {
+          "archive_state": "live",
           "conversation": "general",
           "conversation_id": "C1",
           "datetime": "2023-11-14T22:13:21.000001Z",
@@ -120,6 +123,7 @@
           "user_id": "U2"
         }
       ],
+      "archive_state": "live",
       "before": [],
       "conversation": "general",
       "conversation_id": "C1",

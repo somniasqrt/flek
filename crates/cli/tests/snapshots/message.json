@@ -17,6 +17,7 @@
     "unread_count": 2
   },
   "message": {
+    "archive_state": "live",
     "conversation": "general",
     "conversation_id": "C1",
     "datetime": "2023-11-14T22:13:22.000001Z",

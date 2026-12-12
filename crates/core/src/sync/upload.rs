@@ -198,6 +198,14 @@ impl Upload {
         {
             return Err(Error::Usage("invalid thread timestamp".into()));
         }
+        if let Some(root) = destination.thread_ts.clone() {
+            let channel = destination.conversation_id.clone();
+            store
+                .read(move |c| {
+                    crate::archive::require_live_thread_for_conversation(c, &channel, &root)
+                })
+                .await?;
+        }
         match &self.destination {
             Some(previous) if previous != &destination => {
                 return Err(Error::Usage("upload destination is already fixed".into()))
