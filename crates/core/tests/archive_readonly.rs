@@ -843,19 +843,28 @@ async fn every_write_kind_for_archived_target_is_refused_with_zero_slack_request
         .await,
         Err(Error::ArchivedMessage)
     ));
-    assert!(matches!(
-        message_actions::save(
-            Some(&client),
-            &store,
-            &bus,
-            "C0FAKE",
-            ARCHIVED_TS,
-            "U0FAKE1",
-            true
-        )
-        .await,
-        Err(Error::ArchivedMessage)
-    ));
+    message_actions::save(
+        Some(&client),
+        &store,
+        &bus,
+        "C0FAKE",
+        ARCHIVED_TS,
+        "U0FAKE1",
+        true,
+    )
+    .await
+    .unwrap();
+    store
+        .with_read(|c| {
+            let (count, local_only): (i64, i64) = c.query_row(
+                "SELECT COUNT(*), MIN(local_only) FROM saved_messages WHERE conversation_id = 'C0FAKE' AND ts = ?1",
+                [ARCHIVED_TS],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            assert_eq!((count, local_only), (1, 1));
+            Ok(())
+        })
+        .unwrap();
     assert!(matches!(
         message_actions::forward(
             &client,

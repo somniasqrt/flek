@@ -243,10 +243,10 @@ pub async fn save(
 ) -> Result<()> {
     require(store, id, ts).await?;
     let (channel, stamp) = (id.to_owned(), ts.to_owned());
-    store
-        .read(move |c| crate::archive::require_live_for_conversation(c, &channel, &stamp))
+    let archived = store
+        .read(move |c| crate::archive::is_archived_for_conversation(c, &channel, &stamp))
         .await?;
-    if let Some(client) = client {
+    if let Some(client) = client.filter(|_| !archived) {
         let method = if on { "stars.add" } else { "stars.remove" };
         match WriteRequest::new(method, &[("channel", id), ("timestamp", ts)])
             .execute(client)

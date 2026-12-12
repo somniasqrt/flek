@@ -92,6 +92,19 @@ pub fn require_live(conn: &Connection, team: &str, conversation_id: &str, ts: &s
     Ok(())
 }
 
+pub fn is_archived_for_conversation(
+    conn: &Connection,
+    conversation_id: &str,
+    ts: &str,
+) -> Result<bool> {
+    match conversation_team(conn, conversation_id)? {
+        Some(team) => {
+            Ok(archive_state(conn, &team, conversation_id, ts)? == ArchiveState::Archived)
+        }
+        None => Ok(false),
+    }
+}
+
 pub fn require_live_for_conversation(
     conn: &Connection,
     conversation_id: &str,
