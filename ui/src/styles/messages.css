@@ -228,3 +228,67 @@ a.chip .label {
 .message-delete-preview { max-height: 240px; overflow: auto; padding: 12px; border: 1px solid var(--border); border-radius: 6px; }
 .message-action-notice { color: var(--muted); font-size: 13px; }
 .message-menu-item.danger { color: var(--red, #e65a64); }
+
+/* Collapsed run of channel joins */
+.join-run {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.join-faces {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  width: 36px;
+}
+.join-faces .avatar {
+  box-shadow: 0 0 0 1px var(--bg);
+}
+.join-summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.join-summary:hover span {
+  text-decoration: underline;
+}
+.join-list {
+  list-style: none;
+  margin: 4px 0 0;
+  padding: 0;
+}
+.join-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 2px 0;
+}
+.join-list .author-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Boundary of what Slack Free still shows */
+.history-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 12px 20px;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+.history-line::before {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: currentColor;
+  opacity: 0.6;
+}

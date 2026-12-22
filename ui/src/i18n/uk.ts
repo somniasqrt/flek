@@ -642,4 +642,12 @@ export const uk = {
   "Add another person…": "Додати ще людину…",
   "Remove {name}": "Прибрати {name}",
   "To:": "Кому:",
+  "{names} and {others} joined the channel": "{names} та ще {others} приєдналися до каналу",
+  "{names} joined the channel": "{names} приєдналися до каналу",
+  "others.one": "{n} людина",
+  "others.few": "{n} людини",
+  "others.many": "{n} людей",
+  "others.other": "{n} людини",
+  "History": "Історія",
+  "Slack Free hides messages older than 90 days; Flek keeps the copies it stored": "Slack Free ховає повідомлення, старші за 90 днів; Flek зберігає свої копії",
 } satisfies Dictionary;

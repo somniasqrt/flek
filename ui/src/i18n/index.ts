@@ -56,7 +56,8 @@ export type PluralKey =
   | "hoursShort"
   | "pixels"
   | "mentions"
-  | "unread";
+  | "unread"
+  | "others";
 export function plural(key: PluralKey, n: number, lang: string = locale()): string {
   const rule = new Intl.PluralRules(lang).select(n);
   const form = rule === "one" || rule === "few" || rule === "many" ? rule : "other";

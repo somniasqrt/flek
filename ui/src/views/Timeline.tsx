@@ -28,6 +28,8 @@ import DmIntro from "../components/DmIntro";
 import CustomStatus from "../components/CustomStatus";
 import { Hash, Lock, Star, StarFilled, Bell, Search, Kebab } from "../components/icons";
 import MessageRow from "../components/MessageRow";
+import JoinRun from "../components/JoinRun";
+import { collapseJoins, historyStart, joinHeads, runExpanded, toggleRun, type TimelineItem } from "../models/join-runs";
 import { pendingFor } from "../stores/outbox";
 import { presenceOf, statuses } from "../stores/presence-store";
 import { people } from "../stores/people";
@@ -184,7 +186,7 @@ export default function Timeline(props: {
         continue;
       const r = el.getBoundingClientRect();
       if (r.bottom <= bounds.bottom + 1 && r.bottom > bounds.top && r.top < bounds.bottom) {
-        latest = el.dataset.ts ?? latest;
+        latest = el.dataset.last ?? el.dataset.ts ?? latest;
       }
     }
     return latest;
@@ -379,7 +381,8 @@ export default function Timeline(props: {
     // its keyed layout as well as for newly loaded historical windows.
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
     if (gen !== generation) return;
-    const key = layout.index(jump.ts) !== undefined ? jump.ts : jump.thread_ts;
+    const shown = heads().get(jump.ts) ?? jump.ts;
+    const key = layout.index(shown) !== undefined ? shown : jump.thread_ts;
     if (!key || layout.index(key) === undefined) return toBottom();
     pinned = false;
     seeking = key;
@@ -499,7 +502,19 @@ export default function Timeline(props: {
   const pending = createMemo(() => pendingFor(props.conversation.id, null, rows));
   // A pending row that grows ("Not sent · Retry") stays in view at the bottom.
   createEffect(on(pending, () => nearBottom() && toBottom(), { defer: true }));
-  const items = createMemo(() => [...rows, ...pending()]);
+  // The grey "History" line: above it, what Slack Free already hides.
+  const historyTs = createMemo(() => historyStart(rows));
+  const items = createMemo<TimelineItem[]>(
+    (previous) =>
+      collapseJoins(
+        [...rows, ...pending()],
+        new Set([unreadTs(), historyTs()].filter((ts): ts is string => !!ts)),
+        previous,
+      ),
+    [],
+  );
+  const [expandedJoins, setExpandedJoins] = createSignal<ReadonlySet<string>>(new Set());
+  const heads = createMemo(() => joinHeads(items()));
   const dayStarts = createMemo(
     () =>
       new Set(
@@ -761,6 +776,15 @@ export default function Timeline(props: {
                       <span>{t("New")}</span>
                     </div>
                   </Show>
+                  <Show when={m.ts === historyTs()}>
+                    <div
+                      class="history-line"
+                      title={t("Slack Free hides messages older than 90 days; Flek keeps the copies it stored")}
+                    >
+                      <span>{t("History")}</span>
+                    </div>
+                  </Show>
+                  <Show when={m.joins} fallback={
                   <MessageRow
                     readOnly={props.conversation.is_member === false}
                     m={m}
@@ -773,7 +797,15 @@ export default function Timeline(props: {
                     onThread={props.onThread}
                     active={props.thread === m.ts}
                     flash={flash() === m.ts}
-                  />
+                  />}>
+                    {(joins) => (
+                      <JoinRun
+                        joins={joins()}
+                        open={runExpanded(expandedJoins(), joins())}
+                        onToggle={() => setExpandedJoins((expanded) => toggleRun(expanded, joins()))}
+                      />
+                    )}
+                  </Show>
                 </MeasuredRow>
               )}
             </For>

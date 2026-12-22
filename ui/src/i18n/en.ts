@@ -635,6 +635,14 @@ export const en = {
   "Add another person…": "Add another person…",
   "Remove {name}": "Remove {name}",
   "To:": "To:",
+  "{names} and {others} joined the channel": "{names} and {others} joined the channel",
+  "{names} joined the channel": "{names} joined the channel",
+  "others.one": "{n} other",
+  "others.few": "{n} others",
+  "others.many": "{n} others",
+  "others.other": "{n} others",
+  "History": "History",
+  "Slack Free hides messages older than 90 days; Flek keeps the copies it stored": "Slack Free hides messages older than 90 days; Flek keeps the copies it stored",
 } as const;
 export type Key = keyof typeof en;
 export type Dictionary = { [K in Key]: string };
