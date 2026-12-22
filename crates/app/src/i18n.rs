@@ -99,6 +99,10 @@ pub fn t(language: Language, key: Key) -> &'static str {
     STRINGS[key as usize][resolve(language, &system)]
 }
 
+pub fn is_ukrainian(language: Language) -> bool {
+    resolve(language, &system_locale()) == 1
+}
+
 fn system_locale() -> String {
     static LOCALE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     LOCALE

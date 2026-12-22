@@ -74,6 +74,10 @@ export function errorMessage(error: unknown): string {
   if (raw === "keychain: manual_session_save_failed") return t("Could not save the session in the system credential store. Check access permissions and retry.");
   if (raw === "Slack API error: invalid_auth") return t("Slack rejected this session. Copy fresh values from the same signed-in workspace and retry.");
   if (raw === "Slack API error: manual_validation_failed") return t("Could not validate the session. Check your connection and retry with fresh values.");
+  if (raw === "claude_move_app") return t("Move Flek to Applications first, then open it from there.");
+  if (raw === "claude_not_installed") return t("Claude Desktop was not found on this computer.");
+  if (raw === "claude_config_unreadable") return t("Flek could not read Claude's settings file, so it was left unchanged.");
+  if (raw === "claude_config_write") return t("Could not save Claude's settings file.");
   const code = raw.match(
     /^(?:Slack API error: )?([a-z]+(?:_[a-z0-9]+)+)(?: \(needed scope: [a-z:,]+\))?$/,
   )?.[1];

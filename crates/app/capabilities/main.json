@@ -82,6 +82,8 @@
     "allow-sign-out",
     "allow-account-origin",
     "allow-show-storage",
+    "allow-claude-info",
+    "allow-connect-claude",
     "allow-channel-directory",
     "allow-channel-preview",
     "allow-join-channel",

@@ -19,6 +19,8 @@ const COMMANDS: &[&str] = &[
     "sign_out",
     "account_origin",
     "show_storage",
+    "claude_info",
+    "connect_claude",
     "team_icon",
     "mark_read",
     "conversation_preference",

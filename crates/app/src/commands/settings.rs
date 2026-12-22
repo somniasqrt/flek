@@ -105,3 +105,15 @@ pub async fn full_resync(app: AppHandle, state: State<'_, AppState>) -> CmdResul
     state::start_with_options(&app, session, true, false);
     Ok(())
 }
+
+/// Whether the bundled MCP server is connected to Claude Desktop.
+#[tauri::command]
+pub fn claude_info() -> crate::claude::ClaudeInfo {
+    crate::claude::info()
+}
+
+#[tauri::command]
+pub fn connect_claude(state: State<'_, AppState>) -> CmdResult<()> {
+    let ukrainian = crate::i18n::is_ukrainian(state.settings().language);
+    crate::claude::connect(ukrainian).map_err(text)
+}

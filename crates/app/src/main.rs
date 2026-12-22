@@ -5,6 +5,7 @@
 
 mod autostart;
 mod browsing_data;
+mod claude;
 mod commands;
 mod files;
 mod i18n;
@@ -76,6 +77,8 @@ fn main() {
             commands::clear_file_cache,
             commands::full_resync,
             commands::sign_out,
+            commands::claude_info,
+            commands::connect_claude,
             commands::account_origin,
             commands::manual_sign_in,
             commands::show_storage,

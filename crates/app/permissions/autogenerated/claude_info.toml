@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-claude-info"
+description = "Enables the claude_info command without any pre-configured scope."
+commands.allow = ["claude_info"]
+
+[[permission]]
+identifier = "deny-claude-info"
+description = "Denies the claude_info command without any pre-configured scope."
+commands.deny = ["claude_info"]

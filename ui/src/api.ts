@@ -299,6 +299,8 @@ export const onNotificationOpen = (f: () => void): Promise<UnlistenFn> =>
 
 export type MessageActionState = { saved: boolean; saved_local_only: boolean; pinned: boolean };
 
+export type ClaudeInfo = { cli: string | null; movable: boolean; installed: boolean; connected: boolean };
+
 export const api = {
   notificationContext: (conversationId: string | null) => invoke<void>("notification_context", { conversationId }),
   notificationTarget: () => invoke<NotificationTarget | null>("notification_target"),
@@ -321,6 +323,8 @@ export const api = {
   setSettings: (settings: import("./models/settings-model").Settings) =>
     invoke<import("./models/settings-model").Settings>("set_settings", { settings }),
   storageInfo: () => invoke<StorageInfo>("storage_info"),
+  claudeInfo: () => invoke<ClaudeInfo>("claude_info"),
+  connectClaude: () => invoke<void>("connect_claude"),
   showStorage: () => invoke<void>("show_storage"),
   clearFileCache: () => invoke<void>("clear_file_cache"),
   fullResync: () => invoke<void>("full_resync"),

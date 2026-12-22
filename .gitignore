@@ -21,3 +21,4 @@ mutants.out*/
 .claude/worktrees/
 graphify-out/
 .claude/agy/
+crates/app/binaries/

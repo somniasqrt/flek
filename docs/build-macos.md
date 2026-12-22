@@ -55,6 +55,16 @@ outputs: Rust/Node/SDK versions, paths, signing timestamps and DMG filesystem
 metadata affect the bytes. Record those tool versions and the printed checksum
 with each release. No updater signatures or release publishing are configured.
 
+## The bundled `flek` command
+
+The script first builds `flek-cli` for the same target and places it in the
+gitignored `crates/app/binaries/`. `crates/app/tauri.installer.conf.json` adds it
+to the bundle as `Flek.app/Contents/MacOS/flek`; for a universal build both
+architectures are merged with `lipo`. The extra config is passed only by this
+script, so `cargo build`, CI checks and `tauri dev` do not need the file. In
+those builds **Preferences → Claude** is hidden when no `flek` is next to the app,
+and always in debug builds.
+
 ## Signing and notarization
 
 By default `APPLE_SIGNING_IDENTITY` is `-` (ad-hoc). No identity discovery or

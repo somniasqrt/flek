@@ -12,11 +12,12 @@ Switch,
 import { Portal } from "solid-js/web";
 import { t, errorMessage } from "../i18n/index";
 import { api, type Status } from "../api";
-import { Bell, Cross, Gear, ImageIcon, Palette, Person, Refresh, SidebarPanel } from "../components/icons";
+import { Bell, Cross, Gear, ImageIcon, Palette, Person, Plug, Refresh, SidebarPanel } from "../components/icons";
 import { changeSetting, settings, setPreferencesOpen } from "../stores/settings";
 import { signOut } from "../stores/session";
 import type { Settings } from "../models/settings-model";
 import AccountSection from "./preferences/AccountSection";
+import ClaudeSection from "./preferences/ClaudeSection";
 import type { Confirmable, PrefsContext } from "./preferences/context";
 import {
 AppearanceSection,
@@ -34,6 +35,7 @@ const sections = [
   ["Notifications", Bell],
   ["Messages & media", ImageIcon],
   ["Sync & storage", Refresh],
+  ["Claude", Plug],
   ["Account", Person],
 ] as const;
 type Section = (typeof sections)[number][0];
@@ -44,6 +46,10 @@ export default function Preferences(props: { status: Status }) {
   const [busy, setBusy] = createSignal(false);
   const [confirm, setConfirm] = createSignal<Confirmable | null>(null);
   const [storage, { refetch }] = createResource(api.storageInfo);
+  const [claude, { refetch: refetchClaude }] = createResource(api.claudeInfo);
+  // Only installed builds carry the `flek` command that Claude starts.
+  const visible = () =>
+    sections.filter(([name]) => name !== "Claude" || (!claude.error && claude()?.cli));
   const ready = () => (props.status.phase === "ready" ? props.status : null);
   let panel!: HTMLDivElement;
   const close = () => setPreferencesOpen(false);
@@ -87,8 +93,8 @@ export default function Preferences(props: { status: Status }) {
     const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
     if (!step) return;
     e.preventDefault();
-    const index = sections.findIndex(([name]) => name === section());
-    const next = sections[(index + step + sections.length) % sections.length]![0];
+    const index = visible().findIndex(([name]) => name === section());
+    const next = visible()[(index + step + visible().length) % visible().length]![0];
     setSection(next);
     queueMicrotask(() => {
       panel.querySelector<HTMLElement>('nav button[aria-current="page"]')?.focus();
@@ -154,7 +160,7 @@ export default function Preferences(props: { status: Status }) {
           </header>
           <div class="preferences-layout" inert={confirm() ? true : undefined}>
             <nav aria-label={t("Preferences sections")} onKeyDown={moveSection}>
-              <For each={sections}>
+              <For each={visible()}>
                 {([name, SectionIcon]) => (
                   <button
                     aria-current={section() === name ? "page" : undefined}
@@ -192,6 +198,11 @@ export default function Preferences(props: { status: Status }) {
                   </Match>
                   <Match when={section() === "Sync & storage"}>
                     <SyncSection ctx={ctx} />
+                  </Match>
+                  <Match when={section() === "Claude" && claude()}>
+                    {(info) => (
+                      <ClaudeSection ctx={ctx} info={info()} refresh={refetchClaude} />
+                    )}
                   </Match>
                   <Match when={section() === "Account"}>
                     <AccountSection ctx={ctx} />

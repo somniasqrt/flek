@@ -87,13 +87,32 @@ esac
 # Always pass an explicit target so artifact paths do not depend on Cargo config.
 export CI=true
 unset TAURI_BUNDLER_DMG_IGNORE_CI
-npm run tauri -- build --ci --target "$target" --bundles app,dmg -- --locked
-
 target_dir=$(cargo metadata --locked --no-deps --format-version 1 | node -e '
     let input = "";
     process.stdin.on("data", chunk => input += chunk);
     process.stdin.on("end", () => console.log(JSON.parse(input).target_directory));
 ')
+
+# Bundle the CLI (and its MCP server) next to the app's executable. Tauri looks
+# for one file per target triple; a universal build needs both and a merged one.
+sidecars=crates/app/binaries
+rm -rf "$sidecars"
+mkdir -p "$sidecars"
+case "$target" in
+    universal-apple-darwin) cli_targets='aarch64-apple-darwin x86_64-apple-darwin' ;;
+    *) cli_targets=$target ;;
+esac
+for cli_target in $cli_targets; do
+    cargo build --release --locked -p flek-cli --target "$cli_target"
+    cp "$target_dir/$cli_target/release/flek" "$sidecars/flek-$cli_target"
+done
+if [ "$target" = universal-apple-darwin ]; then
+    xcrun lipo -create -output "$sidecars/flek-$target" \
+        "$sidecars/flek-aarch64-apple-darwin" "$sidecars/flek-x86_64-apple-darwin"
+fi
+npm run tauri -- build --ci --target "$target" --bundles app,dmg \
+    --config crates/app/tauri.installer.conf.json -- --locked
+
 version=$(node -p 'require("./crates/app/tauri.conf.json").version')
 bundle_dir="$target_dir/$target/release/bundle"
 app="$bundle_dir/macos/Flek.app"
@@ -101,6 +120,7 @@ dmg="$bundle_dir/dmg/Flek_${version}_${dmg_arch}.dmg"
 [ -d "$app" ] && [ -f "$dmg" ] || die 'expected .app / DMG artifacts are missing'
 plutil -lint "$app/Contents/Info.plist"
 codesign --verify --deep --strict "$app"
+[ -x "$app/Contents/MacOS/flek" ] || die 'the bundled flek command is missing'
 if [ "${FLEK_NOTARIZE:-0}" = 1 ]; then
     xcrun stapler validate "$app"
 fi

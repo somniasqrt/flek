@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-connect-claude"
+description = "Enables the connect_claude command without any pre-configured scope."
+commands.allow = ["connect_claude"]
+
+[[permission]]
+identifier = "deny-connect-claude"
+description = "Denies the connect_claude command without any pre-configured scope."
+commands.deny = ["connect_claude"]

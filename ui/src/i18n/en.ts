@@ -643,6 +643,21 @@ export const en = {
   "Opens a separate Flek sign-in window. Flek cannot take a session from Chrome or Safari.": "Opens a separate Flek sign-in window. Flek cannot take a session from Chrome or Safari.",
   "An email code works best.": "An email code works best.",
   "Continue": "Continue",
+  "Claude": "Claude",
+  "Move Flek to Applications first, then open it from there.": "Move Flek to Applications first, then open it from there.",
+  "Claude Desktop was not found on this computer.": "Claude Desktop was not found on this computer.",
+  "Flek could not read Claude's settings file, so it was left unchanged.": "Flek could not read Claude's settings file, so it was left unchanged.",
+  "Could not save Claude's settings file.": "Could not save Claude's settings file.",
+  "Claude can search your local archive. Before sending a message it asks you in a separate window.": "Claude can search your local archive. Before sending a message it asks you in a separate window.",
+  "Connected. Quit Claude completely and open it again.": "Connected. Quit Claude completely and open it again.",
+  "What Claude reads from the archive is sent to Anthropic.": "What Claude reads from the archive is sent to Anthropic.",
+  "Connect": "Connect",
+  "Connected": "Connected",
+  "Copied": "Copied",
+  "For the terminal": "For the terminal",
+  "The flek command": "The flek command",
+  "Run this once to use flek in any terminal. It asks for your Mac password.": "Run this once to use flek in any terminal. It asks for your Mac password.",
+  "Adds the same tools to Claude Code.": "Adds the same tools to Claude Code.",
 } as const;
 export type Key = keyof typeof en;
 export type Dictionary = { [K in Key]: string };

@@ -4,7 +4,19 @@
 and send messages as you. It speaks MCP over stdio: the client starts it, and
 there is no network port. The code is in `crates/mcp` (`flek-mcp`).
 
-## Connect Claude Desktop (macOS)
+## Connect Claude
+
+In the installed macOS app, open **Preferences → Claude** and click **Connect**,
+then quit Claude Desktop completely and open it again. Flek adds itself to
+`claude_desktop_config.json`, keeps everything else there and saves the previous
+version as `claude_desktop_config.json.flek-backup`. A file it cannot parse is
+left unchanged. An existing `flek` entry keeps its options; only its command
+changes. The same page has the command for Claude Code.
+
+The app and the bundled `flek` are separate programs to the Keychain, so the first
+message sent through Claude may ask for access. Reading never does.
+
+## Connect Claude Desktop by hand (macOS)
 
 1. Install the CLI and note its absolute path:
 

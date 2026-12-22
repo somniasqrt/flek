@@ -78,7 +78,23 @@ flek/
 └── README.md
 ```
 
-## Getting started
+## Install on a Mac
+
+One download contains the app, the `flek` command and the MCP server. It needs
+macOS 13 or newer and works on Apple Silicon and Intel.
+
+1. Open the DMG from [Releases](https://github.com/somniasqrt/flek/releases) and
+   drag Flek to Applications.
+2. Open Flek. macOS blocks the first launch, because the build has no paid Apple
+   signature. Go to **System Settings → Privacy & Security**, find the message
+   about Flek and click **Open Anyway**.
+3. Sign in and let the first sync finish.
+4. Optional: **Preferences → Claude** connects Claude Desktop with one button and
+   shows the commands for Claude Code and for `flek` in a terminal.
+
+To update, replace Flek in Applications. macOS may ask for Keychain access again.
+
+## Building from source
 
 Prerequisites: Rust stable, Node 20+, Slack desktop app logged in.
 

@@ -112,6 +112,7 @@ let notificationTarget: NotificationTarget | null = null;
     notificationTarget = { team_id: "T1", conversation_id: conversationId, ts, thread_ts: threadTs };
     emit("flek://notification-open", null);
   };
+let claudeConnected = false;
 const savedMessages = new Set<string>();
 const pinnedMessages = new Set<string>([`C1:${ROOT}`]);
 const messageKey = (a: Record<string, unknown>) => `${a.conversationId}:${a.ts}`;
@@ -139,6 +140,17 @@ mockIPC(
       }
       case "storage_info":
         return { db_path: "/demo/flek/flek.db", db_bytes: 5242880, cache_bytes: 10485760 };
+      case "claude_info":
+        return {
+          cli: query.has("noCli") ? null : "/Applications/Flek.app/Contents/MacOS/flek",
+          movable: query.has("fromDmg"),
+          installed: !query.has("noClaude"),
+          connected: claudeConnected,
+        };
+      case "connect_claude":
+        if (query.has("claudeFail")) throw "claude_config_unreadable";
+        claudeConnected = true;
+        return;
       case "account_origin":
         return previewOrigin;
       case "show_storage":
