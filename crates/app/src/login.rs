@@ -10,6 +10,7 @@
 use flek_core::auth::{self, OriginKind, SessionOrigin};
 use flek_core::Secret;
 use serde::Deserialize;
+use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::state::{self, AppState, Status};
@@ -43,6 +44,27 @@ const CAPTURE_SCRIPT: &str = r#"
 })();
 "#;
 
+/// Slack opens a chosen workspace with `window.open`, sometimes as an empty tab
+/// that gets its address later. There are no tabs here, so hand the page its own
+/// window instead: whatever address it sets loads in place. Links to other sites
+/// keep the native path (`on_new_window`).
+const SAME_WINDOW_SCRIPT: &str = r#"
+(function () {
+  if (window !== window.top || !/(^|\.)slack\.com$/.test(location.hostname)) return;
+  var nativeOpen = window.open;
+  window.open = function (url) {
+    if (url === undefined || url === null || url === "" || String(url) === "about:blank") return window;
+    var target;
+    try { target = new URL(url, location.href); } catch (e) { return null; }
+    if (target.protocol === "https:" && /(^|\.)slack\.com$/.test(target.hostname)) {
+      location.href = target.href;
+      return window;
+    }
+    return nativeOpen.apply(window, arguments);
+  };
+})();
+"#;
+
 #[derive(Deserialize)]
 struct Captured {
     teams: Vec<CapturedTeam>,
@@ -61,6 +83,7 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
         return w.set_focus();
     }
     let handle = app.clone();
+    let popup_handle = app.clone();
     let url: Url = SLACK_URL.parse().expect("valid URL");
     let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
         .title(crate::i18n::t(
@@ -70,7 +93,31 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
         .inner_size(520.0, 760.0)
         .incognito(true)
         .initialization_script(CAPTURE_SCRIPT)
+        .initialization_script(SAME_WINDOW_SCRIPT)
+        // Slack opens a chosen workspace in a new tab. This window has no tabs,
+        // so continue in place; other sites belong in the user's browser.
+        .on_new_window(move |url, _| {
+            let app = popup_handle.clone();
+            match popup_target(&url) {
+                Popup::SameWindow => {
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(w) = app.get_webview_window(LABEL) {
+                            let _ = w.navigate(url);
+                        }
+                    });
+                }
+                Popup::Browser => {
+                    let _ = crate::commands::open_url(app, url.to_string());
+                }
+                Popup::Ignore => {}
+            }
+            NewWindowResponse::Deny
+        })
         .on_navigation(move |url| {
+            // The page offers to launch the official app; sign-in stays here.
+            if url.scheme() == "slack" {
+                return false;
+            }
             if url.host_str() != Some(DONE_HOST) {
                 return true;
             }
@@ -171,6 +218,24 @@ fn session_cookie(window: &WebviewWindow) -> Result<Secret, String> {
         .ok_or_else(|| "signed in, but the session cookie is missing".to_owned())
 }
 
+#[derive(Debug, PartialEq)]
+enum Popup {
+    SameWindow,
+    Browser,
+    Ignore,
+}
+
+fn popup_target(url: &Url) -> Popup {
+    let host = url.host_str().unwrap_or_default();
+    let slack = host == "slack.com" || host.ends_with(".slack.com");
+    match url.scheme() {
+        _ if !url.username().is_empty() || url.password().is_some() => Popup::Ignore,
+        "https" if slack && url.port_or_known_default() == Some(443) => Popup::SameWindow,
+        "http" | "https" if !slack => Popup::Browser,
+        _ => Popup::Ignore,
+    }
+}
+
 /// Only the actual HTTPS Slack app page can hand off a captured session.
 fn completion_allowed(current: Option<&Url>, destination: &Url) -> bool {
     current.is_some_and(|url| {
@@ -240,6 +305,26 @@ mod tests {
                 Some(&slack),
                 &Url::parse(target).unwrap()
             ));
+        }
+    }
+
+    #[test]
+    fn new_tabs_stay_in_the_window_only_for_slack() {
+        for (url, expected) in [
+            ("https://fake.slack.com/ssb/redirect?x=1", Popup::SameWindow),
+            ("https://slack.com/signin", Popup::SameWindow),
+            ("https://example.test/", Popup::Browser),
+            ("https://slack.com.evil.test/", Popup::Browser),
+            ("https://evilslack.com/", Popup::Browser),
+            ("https://slack.com@evil.test/", Popup::Ignore),
+            ("http://fake.slack.com/", Popup::Ignore),
+            ("https://fake.slack.com:8443/", Popup::Ignore),
+            ("slack://open", Popup::Ignore),
+            ("about:blank", Popup::Ignore),
+            ("javascript:alert(1)", Popup::Ignore),
+            ("file:///tmp/a", Popup::Ignore),
+        ] {
+            assert_eq!(popup_target(&Url::parse(url).unwrap()), expected, "{url}");
         }
     }
 
