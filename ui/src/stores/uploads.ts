@@ -4,6 +4,7 @@ import type { RichBlock } from "../models/rich-compose";
 import { createStore, produce } from "solid-js/store";
 import { api, type Message } from "../api";
 import { escapeText, newClientMsgId, nowTs } from "../models/compose";
+import { isStored } from "../models/pending";
 import { MAX_UPLOAD_FILES, UPLOAD_CHUNK_BYTES, uploadFileError, uploadPercent, type UploadProgress } from "../models/upload-model";
 
 export type Attachment = {
@@ -88,14 +89,24 @@ export function clearUploads() {
   for (const key of Object.keys(errors)) setErrors(key, undefined);
 }
 
+const identity = (e: Attachment) => ({ ts: e.sentTs, file_id: e.fileId });
+
+/// See outbox `settle`: accepted uploads leave the queue once stored.
+export function settleUploads(conversationId: string, stored: readonly Message[]) {
+  const done = attachments
+    .filter(e => e.conversationId === conversationId && e.state === "accepted" && isStored(identity(e), stored))
+    .map(e => e.id);
+  if (done.length) setAttachments(list => list.filter(e => !done.includes(e.id)));
+}
+
 export function pendingUploadsFor(conversationId: string, threadTs: string | null, stored: readonly Message[], me: string | null): Message[] {
   return attachments.filter(e => e.conversationId === conversationId && e.threadTs === threadTs && e.comment !== undefined &&
-    !stored.some(m => (e.sentTs && m.ts === e.sentTs) || (e.fileId && m.files.some(f => f.id === e.fileId))))
+    !isStored(identity(e), stored))
     .map(e => ({
       ts: e.ts, user_id: me, author: null, text: escapeText(e.comment ?? ""), blocks: e.blocks, subtype: null,
       reply_count: 0, repliers: [], latest_reply: null, edited: false, hidden_by_limit: false,
       reactions: null, thread_ts: e.threadTs, files: [], unfurls: [], client_msg_id: e.id,
-      pending: e.state === "failed" ? "failed" : e.state === "accepted" ? "sent" : "sending",
+      pending: e.state === "failed" ? "failed" : e.state === "accepted" && !e.sentTs ? "sent" : "sending",
       upload_name: e.file.name, upload_progress: e.state === "sending" ? uploadPercent(e.progress) : undefined,
       upload_uncertain: e.uncertain, error: e.error,
     }));

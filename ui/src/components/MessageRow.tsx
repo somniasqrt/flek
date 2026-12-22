@@ -500,7 +500,7 @@ export default function MessageRow(props: {
           </div>
         </Show>
         <Show when={m.pending === "sent"}>
-          <div class="send-reason">{m.upload_uncertain ? t("Upload confirmation is pending. Check the conversation before uploading again.") : t("Sent to Slack; local copy will sync later.")}</div>
+          <div class="send-reason send-note">{m.upload_uncertain ? t("Upload confirmation is pending. Check the conversation before uploading again.") : t("Sent to Slack; local copy will sync later.")}</div>
         </Show>
         <Show when={m.pending === "failed" && m.client_msg_id}>
           {(id) => (

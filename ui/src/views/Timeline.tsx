@@ -30,7 +30,7 @@ import { Hash, Lock, Star, StarFilled, Bell, Search, Kebab } from "../components
 import MessageRow from "../components/MessageRow";
 import JoinRun from "../components/JoinRun";
 import { collapseJoins, historyStart, joinHeads, runExpanded, toggleRun, type TimelineItem } from "../models/join-runs";
-import { pendingFor } from "../stores/outbox";
+import { pendingFor, settle } from "../stores/outbox";
 import { presenceOf, statuses } from "../stores/presence-store";
 import { people } from "../stores/people";
 import type { Jump } from "./Search";
@@ -500,6 +500,7 @@ export default function Timeline(props: {
 
   // Pending rows share the measured layout until the stored echo arrives.
   const pending = createMemo(() => pendingFor(props.conversation.id, null, rows));
+  createEffect(() => settle(props.conversation.id, rows));
   // A pending row that grows ("Not sent · Retry") stays in view at the bottom.
   createEffect(on(pending, () => nearBottom() && toBottom(), { defer: true }));
   // The grey "History" line: above it, what Slack Free already hides.

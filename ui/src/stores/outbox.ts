@@ -1,11 +1,12 @@
 // Messages being sent. The database stays the source of truth: a pending
 // entry only fills the gap until the stored message (matched by
 // client_msg_id, or by ts once Slack answered) shows up in a list.
-import { clearUploads, pendingUploadsFor, retryUpload, removeAttachment } from "./uploads";
+import { clearUploads, pendingUploadsFor, retryUpload, removeAttachment, settleUploads } from "./uploads";
 import { createStore, produce } from "solid-js/store";
 import { api, type Message } from "../api";
 import type { RichBlock } from "../models/rich-compose";
 import { escapeText, newClientMsgId, nowTs } from "../models/compose";
+import { isStored } from "../models/pending";
 
 type Entry = {
   client_msg_id: string;
@@ -102,6 +103,18 @@ export const discard = (id: string) => {
   setEntries((list) => list.filter((e) => e.client_msg_id !== id));
 };
 
+const identity = (e: Entry) => ({ client_msg_id: e.client_msg_id, ts: e.sent_ts });
+
+/// Forgets accepted entries once their stored copy is in a list. Otherwise the
+/// optimistic copy would come back when that message is deleted.
+export function settle(conversationId: string, stored: readonly Message[]) {
+  const done = entries
+    .filter((e) => e.conversation_id === conversationId && e.state === "sent" && isStored(identity(e), stored))
+    .map((e) => e.client_msg_id);
+  if (done.length) setEntries((list) => list.filter((e) => !done.includes(e.client_msg_id)));
+  settleUploads(conversationId, stored);
+}
+
 /// Optimistic copies for a list, as messages: the channel timeline
 /// (`threadTs` null: top-level messages and broadcasts) or one thread.
 /// Entries whose stored message is already in `stored` are left out.
@@ -110,10 +123,7 @@ export function pendingFor(conversationId: string, threadTs: string | null, stor
   for (const e of entries) {
     if (e.conversation_id !== conversationId) continue;
     if (threadTs ? e.thread_ts !== threadTs : e.thread_ts && !e.broadcast) continue;
-    const landed = stored.some(
-      (m) => m.client_msg_id === e.client_msg_id || (e.sent_ts !== undefined && m.ts === e.sent_ts),
-    );
-    if (landed) continue;
+    if (isStored(identity(e), stored)) continue;
     out.push({
       ts: e.ts,
       user_id: me,

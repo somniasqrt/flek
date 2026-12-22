@@ -7,7 +7,7 @@ import { api, type Change, type Conversation, type Message } from "../api";
 import { Hash, Lock } from "../components/icons";
 import Composer from "../components/Composer";
 import MessageRow, { repliesLabel } from "../components/MessageRow";
-import { pendingFor } from "../stores/outbox";
+import { pendingFor, settle } from "../stores/outbox";
 import type { Jump } from "./Search";
 
 // Right-side thread panel: the root, a "N replies" rule, then the replies.
@@ -92,6 +92,7 @@ export default function Thread(props: {
   const stored = () => (root() ? rows.slice(1) : rows.slice());
   // Replies being sent go last, until their stored copy is loaded.
   const pending = createMemo(() => pendingFor(props.conversation.id, props.ts, rows));
+  createEffect(() => settle(props.conversation.id, rows));
   const replies = () => [...stored(), ...pending()];
   const toBottom = () => requestAnimationFrame(() => (scroller.scrollTop = scroller.scrollHeight));
   createEffect(
