@@ -63,6 +63,30 @@ signature, but does not establish a trusted publisher or pass Gatekeeper for
 Internet distribution. Ad-hoc builds may prompt for Keychain access again after
 each rebuild; use a stable Developer ID identity for releases.
 
+### Local builds without repeated Keychain prompts
+
+The Keychain identifies an ad-hoc signed app by its code hash (`designated =>
+cdhash …`), so every rebuild is a new app and each Flek Keychain item prompts
+again. For builds that only run on your own Mac, sign with an existing
+`Apple Development` certificate; the Keychain then trusts the certificate, and
+one "Always Allow" per item survives rebuilds:
+
+```sh
+security find-identity -v -p codesigning        # copy the 40-hex SHA-1
+APPLE_SIGNING_IDENTITY=<sha1> scripts/build-macos.sh
+```
+
+The SHA-1 form keeps your Apple ID email out of scripts and shell history; the
+full `Apple Development: …` name also works. The same variable applies to a
+plain `cargo tauri build`. Such builds do not pass Gatekeeper on other Macs and
+cannot be notarized. `codesign -dr - Flek.app` should print a
+`certificate leaf` requirement instead of `cdhash`.
+
+A new user sees one Keychain prompt on first launch, for Slack's own
+`Slack Safe Storage` item during desktop import. Items Flek creates are already
+trusted by the app that created them, as long as later builds keep the same
+signing identity.
+
 To sign with a provisioned certificate, set `APPLE_SIGNING_IDENTITY` to its
 complete `Developer ID Application: …` name. This is an opt-in path that accesses
 the signing identity through `codesign`; no application credentials are read.

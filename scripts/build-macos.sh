@@ -32,11 +32,24 @@ esac
 unset APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD
 APPLE_SIGNING_IDENTITY=${APPLE_SIGNING_IDENTITY:--}
 export APPLE_SIGNING_IDENTITY
+# A stable identity keeps the Keychain trusting rebuilt apps: ad-hoc builds are
+# identified by their code hash, which changes with every build.
+signing=adhoc
 case "$APPLE_SIGNING_IDENTITY" in
-    -) printf 'Signing: ad-hoc (local testing)\n' ;;
-    'Developer ID Application: '*) printf 'Signing: Developer ID Application\n' ;;
-    *) die 'APPLE_SIGNING_IDENTITY must be - or a Developer ID Application identity' ;;
+    -) printf 'Signing: ad-hoc (local testing; Keychain prompts again after each rebuild)\n' ;;
+    'Developer ID Application: '*) signing=developer-id; printf 'Signing: Developer ID Application\n' ;;
+    'Apple Development: '*) signing=development ;;
+    *)
+        printf '%s' "$APPLE_SIGNING_IDENTITY" | grep -Eq '^[0-9A-Fa-f]{40}$' \
+            || die 'APPLE_SIGNING_IDENTITY must be -, a Developer ID Application or Apple Development identity, or its SHA-1'
+        signing=fingerprint
+        ;;
 esac
+if [ "$signing" = development ] || [ "$signing" = fingerprint ]; then
+    security find-identity -v -p codesigning | grep -Fq "$APPLE_SIGNING_IDENTITY" \
+        || die 'APPLE_SIGNING_IDENTITY is not a valid code-signing identity in your keychains'
+    printf 'Signing: stable local identity (this Mac only; not for distribution)\n'
+fi
 case "${FLEK_NOTARIZE:-0}" in
     0)
         # Tauri notarizes automatically when credentials exist. Make it opt-in,
@@ -46,7 +59,7 @@ case "${FLEK_NOTARIZE:-0}" in
         printf 'Notarization: disabled\n'
         ;;
     1)
-        [ "$APPLE_SIGNING_IDENTITY" != - ] || die 'notarization requires Developer ID signing'
+        [ "$signing" = developer-id ] || die 'notarization requires Developer ID signing'
         if [ -n "${APPLE_API_KEY:-}" ]; then
             [ -n "${APPLE_API_ISSUER:-}" ] && [ -n "${APPLE_API_KEY_PATH:-}" ] \
                 || die 'set APPLE_API_KEY, APPLE_API_ISSUER and APPLE_API_KEY_PATH'

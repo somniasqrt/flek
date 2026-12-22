@@ -1,28 +1,23 @@
-# Owner's local working docs
 AGENTS.md
 ROADMAP.md
 NOTES.md
 docs/off-docs.md
 docs/off-tree.md
 
-# Build
 target/
 node_modules/
 
-# Local data and secrets
 *.db
 *.db-*
 .env*
 
-# OS
 .DS_Store
 
-# Frontend build and Tauri generated files
 ui/dist/
 crates/app/gen/
 
-# cargo mutants
 mutants.out*/
 
-# Claude Code agent worktrees
 .claude/worktrees/
+graphify-out/
+.claude/agy/
