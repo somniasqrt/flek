@@ -10,7 +10,7 @@ It talks to Slack with the same session (`xoxc` token + `d` cookie) that the off
 
 - **history never disappears**: on the Free plan Slack hides everything older than 90 days, Flek keeps showing it from the local archive, seamlessly mixed with live messages;
 - **search is instant** (SQLite FTS5) and covers messages Slack already hid;
-- **reading and sending** work like in the real client: channels, DMs, threads, reactions, files, images.
+- **reading and sending** work like in the real client: channels, DMs, threads, reactions, files, images;
 - **in-app file viewer** opens cached PDFs, Excel (.xlsx) and Word (.docx) files, with an action to open the full file in the default app.
 
 ## Why
@@ -19,24 +19,33 @@ On Slack's Free plan, messages, files and links older than 90 days get hidden. R
 
 ## Features
 
+"Working" means it has run on a real workspace. "Mock-tested" means the code and
+automated tests are done, but it still needs a check against real Slack
+(or, where noted, in the running app).
+
 | Status | Feature |
 |---|---|
-| done (M0) | Zero-click login: import session from the installed Slack desktop app (macOS Keychain prompt once) |
-| done (M0) | Credentials stored only in macOS Keychain |
-| done (M1) | Backfill of all available history into SQLite, resumable, with threads, reactions and files |
-| done (M2, CLI) | Live updates over websocket, survives network drops and sleep |
-| planned | Channels, DMs, threads, reactions, images, files |
-| implemented (M3.5, M3.5.6; visual verification pending) | In-app file viewer for images, PDF, Excel (.xlsx) and Word (.docx) from the local cache, including files Slack already hid |
-| implemented (M6.7; live verification pending) | Presence on DM/profile/self avatars; You menu for custom status, away/active and notification snooze |
-| implemented (M6.8; visual/live verification pending) | Workspace icon, Home/DMs/Activity/Files rail, unread badges, compose picker, notification pause, DM intros; local activity and file browser |
-| implemented (M4.6, M6.9; visual/live verification pending) | Focused visible-message read tracking, opening unread divider, conversation context menu, cached channel details, local stars/mute, leave/close |
-| implemented (M6.3.5; native verification pending) | Window size and position persistence, with fallback when a monitor is removed |
-| implemented (M6.3.1, M6.10; visual/native verification pending) | English/Ukrainian localisation and Preferences: appearance, sidebar, media, sync, storage and account |
-| implemented (M6.11; visual/live verification pending) | Browse the workspace's channels (search, filters, preview, join) and create public or private channels |
-| planned | Remaining message editing/deletion utilities |
-| done (M1, CLI) | Local full-text search including hidden (>90 days) messages |
-| done (M1) | Import of existing JSON archives (e.g. slackdump) |
-| planned | "Open in Slack" deep link for anything not supported (polls, slash commands, huddles) |
+| working | Zero-click login: import the session from the installed Slack desktop app (one macOS Keychain prompt) |
+| working | Credentials stored only in the macOS Keychain |
+| working | Resumable backfill of all available history into SQLite, with threads, reactions and files |
+| working | Live updates over websocket, surviving network drops and sleep |
+| working | Desktop app: channels, DMs, threads, images and files, running in the menu bar |
+| working | In-app viewer for images, SVG, video, PDF, Excel (.xlsx) and Word (.docx), from the local cache |
+| working | Local full-text search with Slack's filters, including messages Slack already hid |
+| working | Import of JSON archives (simple format, Slack export, slackdump) |
+| working | Sending, replying, editing, deleting and reactions |
+| working | File upload from the composer |
+| working | Direct messages; desktop notifications with an unread badge |
+| mock-tested | Forwarding, pins, mark as unread |
+| mock-tested | Group DMs; browsing, joining and creating channels |
+| mock-tested | Presence, custom status, notification snooze |
+| mock-tested | [Guarded writes and live events for scripts and agents](docs/cli.md) |
+| app check pending | [MCP server](docs/mcp.md) for Claude Desktop: reads the archive, sends only after a native macOS confirmation |
+| app check pending | Obsidian export, Preferences, English/Ukrainian interface |
+| CI only | Windows: builds, passes tests and produces installers, never run on a real machine |
+| planned | Persistent send queue: failed messages are lost when the app restarts |
+| planned | Typing indicator, clickable mentions, Threads and All unreads screens |
+| out of scope | Huddles, calls, canvases, workflows; use "Open in Slack" instead |
 
 ## Preferences and language
 
@@ -44,7 +53,7 @@ Open **Preferences** with **⌘,** (Ctrl+, on Windows/Linux), the app menu, or *
 
 Preferences are validated and stored atomically by core in `settings.json` next to `flek.db`. File download limits apply on the next sync pass; edit refresh settings apply when reopening the app (0 days disables refresh). Launch at login is opt-in and reflects the OS login item. Closing can either keep Flek syncing in the menu bar or quit it.
 
-Storage shows the database path/size (including WAL) and cache size. Cache clearing preserves messages, avatars and emoji, invalidates downloaded file paths and resumes live sync; automatic file downloads are skipped for that first resumed pass. Full re-sync re-reads available history in the background. Signing out removes Flek’s stored session, preserves the archive and returns to sign-in; it does not sign out the Slack desktop app or silently re-import it on the next launch. Notifications are deferred to M6.2.1.
+Storage shows the database path/size (including WAL) and cache size. Cache clearing preserves messages, avatars and emoji, invalidates downloaded file paths and resumes live sync; automatic file downloads are skipped for that first resumed pass. Full re-sync re-reads available history in the background. Signing out removes Flek’s stored session, preserves the archive and returns to sign-in; it does not sign out the Slack desktop app or silently re-import it on the next launch. Notification behaviour is described in [notifications.md](docs/notifications.md).
 
 For a session-free preview, run `npm run dev --workspace ui` and open `http://localhost:5173/preview.html?lang=uk&preferences` (use `lang=en` for English). All settings, storage and account actions in that page are mocked.
 
@@ -60,7 +69,8 @@ For a session-free preview, run `npm run dev --workspace ui` and open `http://lo
 flek/
 ├── crates/
 │   ├── core/        # flek-core: auth, Slack API, websocket, store, sync (no UI deps)
-│   ├── cli/         # `flek` binary: auth, whoami, db, sync, channels, history, search, send, import
+│   ├── cli/         # `flek` binary: sync, reads, search, guarded writes, export, MCP entry point
+│   ├── mcp/         # flek-mcp: MCP server for AI assistants, started by `flek mcp`
 │   └── app/         # Tauri app, commands bridging core <-> UI
 ├── ui/              # SolidJS frontend
 ├── docs/            # API notes discovered via DevTools, ADRs
@@ -172,12 +182,30 @@ Examples use fictional destinations and timestamps; replace them with your own.
 | `files` | Local file shares; `--channel`, `--from`, `--type`, `--since`, `--until`, `--limit` (default 50). Types: image/pdf/video/audio/doc/other or MIME prefix. | `flek files --channel '#project-demo' --type image` |
 | `file get <ID>` | Print cache path; download only if missing; `--to PATH` copies it. | `flek file get F0FAKE --to ./notes.pdf` |
 | `search <QUERY>...` | Search the local archive, including history hidden in Slack. `--limit` defaults to 20; `--recent` sorts newest first. `--since/--until`, `--context N`, `--offset` or `--cursor` select windows/context/pages. `--remote` stores Slack search candidates before reading merged SQLite results; JSON includes parsed filters, sources and remote status. | `flek search 'release in:#project-demo after:2026-01-01' --recent --limit 10` |
-| `send <CHANNEL> <TEXT>` | Send as you, using Slack mrkdwn (`&`, `<`, `>` are escaped). `--thread <TS>` replies to a thread; `--broadcast` requires it and also shows the reply in the channel. Writes require an exact name or id. | `flek send '#project-demo' 'The release notes are ready.' --thread 1700000000.123456 --broadcast` |
+| `send <CHANNEL> [TEXT]` | Send as you, using Slack mrkdwn (`&`, `<`, `>` are escaped). Text can also come from `--file`, stdin or `--blocks`. `--thread <TS>` replies to a thread; `--broadcast` requires it and also shows the reply in the channel. Writes need an exact name or id, plus `--yes` or an allow rule. | `flek send '#project-demo' 'The release notes are ready.' --thread 1700000000.123456 --yes` |
+| `schedule <CHANNEL> [TEXT]` | Schedule one message with `--at`, at most 120 days ahead. | `flek schedule --help` |
+| `edit` / `delete <REF> [TS]` | Change or delete your own message; deleting cannot be undone. | `flek edit C0FAKE 1700000000.123456 --text 'Fixed.' --yes` |
+| `react` / `unreact <REF> [TS]` | Add or remove your reaction. | `flek react C0FAKE 1700000000.123456 --emoji tada --yes` |
+| `pin` / `unpin` / `save` / `mark-read <REF> [TS]` | Pin, star or move the read marker. `save` adds a legacy star, which Slack's Later does not show. | `flek pin C0FAKE 1700000000.123456 --yes` |
+| `forward <REF> [TS]` | Post a message's permalink elsewhere with `--to` and an optional `--comment`. | `flek forward C0FAKE 1700000000.123456 --to '#project-demo' --yes` |
+| `upload <FILE>` | Upload one file with `--channel`, optional `--thread` and `--comment`. | `flek upload ./notes.pdf --channel '#project-demo' --yes` |
+| `dm <PEOPLE>...` | Open a direct or group conversation without sending anything. | `flek dm @alex --yes` |
+| `channel <ACTION>` | `create`, `join`, `leave`, `invite`, `kick`, `topic`, `purpose`, `rename`, `archive`. | `flek channel topic '#project-demo' 'Release week' --yes` |
+| `status set` / `status clear` | Your custom status; `--emoji`, `--expires`. | `flek status set 'In class' --emoji :books: --yes` |
+| `log` | Local log of guarded writes, without message text. | `flek log --limit 20` |
+| `events` | Stream messages, mentions, edits, deletions and reactions as NDJSON; `--channel`, `--mentions`, `--dm`, `--since`. | `flek events --mentions` |
+| `wait` | Print the first reply from someone else; `--reply-to`, `--timeout`. | `flek wait --help` |
+| `mcp` | [MCP server](docs/mcp.md) on stdio for AI assistants. | `flek mcp` |
+| `login --manual` | Last resort: enter a browser session by hand. | `flek login --manual` |
 | `import <PATH>` | Import a simple JSON file or Slack export / slackdump file or directory. `--channel <CHANNEL>` puts every message of a single-file archive into that conversation. | `flek import ./archives/project-demo.json --channel C0FAKE` |
 | `export --obsidian <VAULT>` | [Offline Markdown export](docs/obsidian-export.md), with per-conversation notes, links/files tables and copied cached attachments. Supports `--channel`, `--since`, `--until` and incremental re-export. | `flek export --obsidian ~/Notes --channel '#project-demo'` |
 | `auth import` | Explicitly import desktop sessions into Keychain. | `flek auth import` |
 | `auth list` | List teams with stored credentials in Keychain. | `flek auth list` |
 | `auth logout` | Remove stored credentials; `--team` selects a team, `--all` removes every stored team. | `flek auth logout --team T0FAKE` |
+
+Every command that changes something in Slack needs `--yes` or an allow rule in
+`~/.config/flek/agent.toml`, is rate limited and logged. Add `--dry-run` to see
+the exact request without sending it.
 
 `sync` is resumable; Ctrl+C is safe. Every `flek sync` run re-reads the
 refresh window for edits, reactions, deletions and thread replies. The app
@@ -225,12 +253,12 @@ a prefix produces suggestions even if there is only one candidate.
 ### Offline and online
 
 `channels`, `history`, `unread`, `thread`, `message`, `users`, `user`,
-`channel info`, `mentions`, `files`, `search`, `import`, `export` and `db` work locally without
+`channel info`, `mentions`, `files`, `search`, `import`, `export`, `schema`, `log` and `db` work locally without
 reading Keychain. Reads reflect what is already stored; import writes to
 the local archive. If several teams are in the DB, pass `--team` for
 team-scoped commands. `db` can create an empty DB, but does not populate it.
 
-`whoami`, `sync`, `send`, explicit `--fresh` reads and uncached `file get` require a session and network
+`whoami`, `sync`, `events`, `wait`, all writes, explicit `--fresh` reads and uncached `file get` require a session and network
 access. `auth` manages Keychain sessions; `auth import` also validates them
 online. `history --fresh` catches up only the selected conversation; with
 `--thread` it fetches that thread's pages. It does not download files or do
@@ -358,8 +386,8 @@ tooltips show the platform's shortcut.
 
 The arrow beside Send switches Enter to a new line and Mod+Enter to send.
 Formatting, emoji and mention pickers work in channels and threads; drafts
-keep their formatting. File upload, video/audio clips and canvases are not
-available from the composer yet.
+keep their formatting. Files can be attached, pasted or dragged in; recording
+video/audio clips and canvases are not supported.
 
 ## Safety
 

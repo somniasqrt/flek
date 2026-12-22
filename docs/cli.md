@@ -1,6 +1,7 @@
 # Using `flek` from scripts and AI agents
 
-Recipes for the common jobs. Field-level details are in the
+Recipes for the common jobs. For Claude Desktop and other MCP clients, see
+[mcp.md](mcp.md). Field-level details are in the
 [JSON contract](cli-json.md); the README lists every command for people.
 Examples use invented ids (`C0FAKE`, `U0FAKE`, `1700000000.123456`).
 

@@ -4,7 +4,7 @@ Read this before editing a layer; then read AGENTS.md, ROADMAP.md and local NOTE
 
 ## Layers and data flow
 
-Dependencies point inward: `ui → app → core`, with `cli → core` alongside app. Core has no Tauri, Solid or webview dependencies. If both CLI and app need it, it belongs in core. Transport parsing belongs in api/rtm; orchestration and writes in sync; SQL in store/read views. App owns OS integration and IPC conversion. CLI owns clap, terminal output and the JSON envelope. UI owns presentation, interaction and reactive state; `api.ts` is its typed Tauri boundary.
+Dependencies point inward: `ui → app → core`, with `cli → core` and `cli → mcp → core` alongside app. Core has no Tauri, Solid or webview dependencies. If both CLI and app need it, it belongs in core. Transport parsing belongs in api/rtm; orchestration and writes in sync; SQL in store/read views. App owns OS integration and IPC conversion. CLI owns clap, terminal output and the JSON envelope. UI owns presentation, interaction and reactive state; `api.ts` is its typed Tauri boundary.
 
 ```text
 Slack HTTP / websocket
@@ -53,15 +53,23 @@ Paths below are relative to each source root. `mod.rs` facades keep existing pub
 - `api/rtm.rs` — `rtm.connect`: a one-time websocket URL for live events.
 - `api/search.rs` — Documented server-side search. Search payloads are partial history messages.
 - `api/team.rs` — Documented workspace metadata, fetched by directory sync.
+- `api/upload.rs` — Documented external uploads; the ticket URL never receives credentials.
 - `api/users.rs` — `users.list`.
 - `auth/chromium.rs` — Reading Chromium/Electron profile data: Local Storage (LevelDB) and the
 - `auth/desktop_import.rs` — Import the session from the installed Slack desktop app (macOS only so far).
 - `auth/desktop_profile.rs` — The identity of the installed Slack desktop app (ADR 0001): the user agent
+- `auth/desktop_import/windows.rs` — Windows Chromium cookie format (DPAPI, AES-GCM).
+- `auth/manual.rs` — Last-resort browser session entry.
 - `auth/keychain.rs` — Credentials in the OS credential store via `keyring` (service `flek`,
 - `auth/mod.rs` — Session resolution/import/recovery and credential-store facade.
 - `auth/origin.rs` — Who issued a session (ADR 0001). Stored next to the credentials, so every
 - `auth/webview.rs` — The system webview Flek signs in with (ADR 0001, webview login).
 - `error.rs` — Error type shared by the whole core.
+- `logging.rs` — Subscriber filters; dependencies are capped at info so they cannot log secrets.
+- `archive.rs` — Classifies messages older than the live history as archived and refuses writes to them.
+- `writes.rs` — Offline preparation and guarded execution of individual agent writes.
+- `agent/audit.rs` — Rate-limit slots and the payload-free action log, shared across processes. `agent/policy.rs` reads agent.toml.
+- `export/` — Offline Obsidian export: `read.rs` snapshot queries, `render.rs` Markdown, `disk.rs` atomic writes.
 - `net_policy.rs` — Private URL trust boundaries and public-image DNS resolver: session URLs only to HTTPS Slack hosts (or the exact mock origin); public images from any HTTPS site but only public IPs, redirects re-checked.
 - `private_fs.rs` — Private app-owned directories/files and SQLite sidecar mode repair (Unix).
 - `files/mod.rs` — Authenticated stored-file cache, sanitization, public proxy images and previews. `files/safety.rs` owns the shared open allowlist, canonical containment, bidi stripping, quarantine and protected saved copies.
@@ -69,6 +77,7 @@ Paths below are relative to each source root. `mod.rs` facades keep existing pub
 - `lib.rs` — Public library module surface; no app dependencies.
 - `rail.rs` — Local rail views. No network or UI dependencies.
 - `reads/channel.rs` — Cached metadata, members and pins, including never-fetched versus empty.
+- `reads/composer.rs` — Small local people directory for composer completion.
 - `reads/files.rs` — File filters, share context, downloadable metadata and cached file lookup.
 - `reads/history.rs` — Bounded timeline/thread windows, opaque cursors and message context.
 - `reads/materials.rs` — Indexed local material search, shared filters and keyset pagination.
@@ -85,6 +94,7 @@ Paths below are relative to each source root. `mod.rs` facades keep existing pub
 - `settings.rs` — Versioned, non-secret preferences shared by desktop and sync.
 - `notifications.rs` — Pure notification policy, committed-message aggregation/watermark and cached unread badge count.
 - `store/channel_browser.rs` — Cached channel directory. Metadata stays in conversations, including raw JSON.
+- `store/channel_management.rs` — Applies confirmed channel changes without removing history.
 - `store/directory/conversations.rs` — Conversation merges, labels, member-only sidebar listing and resolution.
 - `store/directory/mod.rs` — Public facade for store/directory; grouped implementations are re-exported here.
 - `store/directory/profiles.rs` — Cached avatars, profile photos, redacted profiles and custom status reads.
@@ -130,7 +140,10 @@ Paths below are relative to each source root. `mod.rs` facades keep existing pub
 - `views/text.rs` — Timestamp rendering and Slack reference/entity resolution.
 - `views/users.rs` — Hydrated user output including stored presence and DND.
 - `views/version.rs` — Machine-view schema version (independent of SQLite version).
-- `store/migrations/` — append-only SQL 0001–0023; schema evolution described below.
+- `sync/direct.rs` — Opens 1:1 and group DMs.
+- `sync/management.rs` — Channel and status mutations: prepare, inspect, execute once.
+- `sync/upload.rs` — Resumable uploads from private snapshots.
+- `store/migrations/` — append-only SQL 0001–0028; schema evolution described below.
 
 ### crates/cli/src
 
@@ -148,6 +161,21 @@ Paths below are relative to each source root. `mod.rs` facades keep existing pub
 - `search_commands.rs` — Offline/explicit-remote search adapter and warning output.
 - `send_commands.rs` — Exact destination resolution and explicit send output.
 - `sync_commands.rs` — Engine setup, terminal progress and live NDJSON emission.
+- `channel_commands.rs` — Channel and status adapters.
+- `event_commands.rs` — `events` and `wait` JSON streams.
+- `export_commands.rs` — Credential-free export boundary.
+- `manual_login.rs` — Terminal input for manual login.
+- `schema_command.rs` — `flek schema`: the command tree as data.
+- `upload_commands.rs` — Guarded file upload.
+- `write_commands.rs` — Adapters for the other guarded writes.
+
+### crates/mcp/src
+
+See [mcp.md](mcp.md) for behaviour and setup.
+
+- `lib.rs` — `FlekServer`: tool definitions and the stdio `serve` entry point used by `flek mcp`.
+- `tools.rs` — Argument validation, offline reads and the confirmed send, with redacted errors.
+- `confirm.rs` — Native confirmation dialog (macOS `osascript`), failing closed.
 
 ### crates/app/src
 
@@ -162,6 +190,7 @@ Paths below are relative to each source root. `mod.rs` facades keep existing pub
 - `commands/mod.rs` — Stable command re-exports, error text conversion and shared page cap.
 - `commands/presence.rs` — Directory, avatars, profile/status reads and bounded presence actions.
 - `commands/settings.rs` — Preferences, serialized maintenance, cache/storage and resync IPC.
+- `commands/uploads.rs` — Upload handles, progress events and cancellation.
 - `files.rs` — `flekfile://localhost/<file id>[/preview]` and `…/link/<hash>`: cached
 - `i18n.rs` — Native strings. Fixed-size pairs enforce completeness for both languages.
 - `login.rs` — "Sign in to Slack": an embedded webview on app.slack.com (ADR 0001).
@@ -171,6 +200,7 @@ Paths below are relative to each source root. `mod.rs` facades keep existing pub
 - `state.rs` — What the app holds: the database, the credential store, the change bus,
 - `tray.rs` — Menu bar icon (system tray on Windows and Linux): sync status, open
 - `window_size.rs` — Normal main-window size and outer position, in logical pixels.
+- `zoom.rs` — View menu zoom, remembered in settings.
 
 ### ui/src
 
@@ -183,11 +213,22 @@ Paths below are relative to each source root. `mod.rs` facades keep existing pub
 - `components/ConversationMenu.tsx` — Conversation actions, menu targets and leave confirmation.
 - `components/CustomStatus.tsx` — Expiry-aware status text/emoji presentation.
 - `components/DmIntro.tsx` — Self, partner and group DM introduction.
+- `components/ForwardMessage.tsx` — Forward dialog.
+- `components/JoinRun.tsx` — Collapsed run of channel joins; Timeline owns its open state.
+- `components/JumpToDate.tsx` — Date picker for the timeline.
+- `components/MeasuredRow.tsx` — Virtual timeline row observed for height.
+- `components/ObjectMenu.tsx` — Shared context menu for files and links.
+- `components/QuickSwitcher.tsx` — Mod+K conversation switcher.
 - `components/EmojiCategoryIcon.tsx` — Category SVG paths.
 - `components/EmojiPicker.tsx` — Category/search/frequency/tone selection.
 - `components/EmojiView.tsx` — Custom/standard emoji rendering and cached custom catalog.
 - `components/SvgPreview.tsx` — Lazy SVG image-context previews shared by attachments and FileBrowser.
 - `components/Files.tsx` — Message attachments and cached previews. `components/FileSafety.tsx` presents core launch decisions, warnings and platform file-manager labels.
+- `components/Download.tsx` — Save-to-Downloads button and notice.
+- `components/FileDropZone.tsx` — Drag-and-drop target and overlay.
+- `components/file-actions.ts` — Open/fetch state by file id.
+- `components/file-menu.ts` — File context-menu items.
+- `components/pdf-thumb.ts` — First-page thumbnails for cached PDFs, one at a time.
 - `components/DeleteMessage.tsx` — Own-message confirmation, focus trapping and failure recovery.
 - `components/MessageMenu.tsx` — Message actions and reaction picker.
 - `components/MessageRow.tsx` — Author grouping, text, reactions, files and thread summary.
@@ -201,6 +242,9 @@ Paths below are relative to each source root. `mod.rs` facades keep existing pub
 - `components/Viewer.tsx` — Image/PDF/Office overlay and lazy PDF pages; OfficeDocument.tsx owns sheet tabs, windowed rows and sanitized Word pages.
 - `components/YouMenu.tsx` — Self menu, DND/status actions and dialog/focus state.
 - `components/composer/createComposer.tsx` — Draft/selection/undo commands and effects, invoked under the component owner.
+- `components/composer/Attachments.tsx` — Staged attachments and upload state.
+- `components/composer/completionRange.ts` — Text prefix and DOM range for completion.
+- `dev/performance.ts` — Opt-in startup and scroll probes; see performance.md.
 - `components/icons.tsx` — Shared navigation/action SVG paths.
 - `i18n/T.tsx` — Rich translated messages with named render tags.
 - `i18n/en.ts` — English key/type source; whole messages.
@@ -210,18 +254,26 @@ Paths below are relative to each source root. `mod.rs` facades keep existing pub
 - `index.tsx` — Initialize platform, then mount App.
 - `models/channel-browser-model.ts` — Channel name rules and local directory filters; shared Rust name fixtures.
 - `models/compose.ts` — Draft keys/storage, outgoing text, client ids and optimistic timestamps.
+- `models/composer-autocomplete.ts` — Trigger and ranking rules for composer completion.
 - `models/conversation-model.ts` — Unread divider selection and conversation-action eligibility.
+- `models/document.ts` — Document kinds and viewer limits. `document-archive.ts` bounds ZIP input, `document-client.ts` calls the worker, `document-sanitize.ts` cleans Word HTML.
 - `models/emoji-catalog.json` — Generated emojibase catalog; regenerate with scripts/generate-emoji-catalog.mjs.
 - `models/emoji-picker-data.ts` — Catalog/category/search/frequency/tone helpers; convenience preferences use localStorage.
 - `models/emoji.ts` — Unicode emoji name and skin-tone lookup.
 - `models/file-presentation.ts` — Real filenames without bidi controls and fail-closed presentation of core launch eligibility.
+- `models/join-runs.ts` — Collapses channel joins and finds the 90-day History line.
 - `models/external-link.ts` — Href-free, keyboard-accessible external link interactions through open_url.
 - `models/links.ts` — Link kinds and short display labels.
 - `models/message-edit.ts` — Safe stored-content composer initialization and physical message action keys.
+- `models/message-actions.ts` — Message menu actions and shortcuts.
+- `models/new-message.ts` — People and conversation rows for New message.
+- `models/pending.ts` — Matches a pending message or upload to its stored copy.
+- `models/performance-budget.ts` — Percentile and frame statistics.
 - `models/mrkdwn.ts` — Pure Slack text parsing into safe render nodes.
 - `models/presence.ts` — Presence/DND/status expiry and calendar arithmetic.
 - `models/rail-model.ts` — Rail selection persistence and message/file summaries.
 - `models/rich-compose.ts` — Rich blocks/plain fallback conversion and sanitized draft restoration.
+- `models/search-filter.ts` — Completion for `in:` and `from:`.
 - `models/settings-model.ts` — Preference defaults/types, DM ordering and message text sizing.
 - `models/shortcuts.ts` — Physical-key editing shortcuts; preserve IME and AltGr.
 - `models/snippet.ts` — FTS control-marker splitting and readable result summaries.
@@ -230,13 +282,20 @@ Paths below are relative to each source root. `mod.rs` facades keep existing pub
 - `models/switcher.ts` / `sidebar-navigation.ts` — Local fuzzy ranking, sidebar ordering and keyboard targets.
 - `models/block-kit.ts` / `slack-link.ts` — Defensive read-only block parsing, fallback detection and encoded deep links.
 - `models/unfurl-text.ts` — Website entity decoding into literal render nodes.
+- `models/upload-model.ts` — Upload limits and validation, matching core.
 - `platform.ts` — Runtime OS detection and platform key labels; see platforms.md.
 - `preview/assets.ts` — Self-contained image/emoji/PDF bytes and cache URL overrides.
 - `preview/directory.ts` — Synthetic people/profiles, presence and rail/file views.
+- `preview/materials.ts` — Synthetic link and file search pages.
+- `preview/uploads.ts` — Synthetic upload lifecycle.
 - `preview/messages.ts` — Synthetic conversations/messages, replies, blocks and files.
 - `preview/mock-ipc.ts` — Mock command handlers/events and synthetic send/live-reply helpers.
 - `preview.tsx` — Mount App using synthetic IPC/cache fixtures only.
 - `stores/outbox.ts` — Optimistic pending/failed messages and authoritative echo matching.
+- `stores/message-actions.ts` — Explicit-unread state for the open conversation.
+- `stores/session.ts` — Sign-out and local draft cleanup.
+- `stores/slack.ts` — "Open in Slack" links.
+- `stores/uploads.ts` — In-memory attachment drafts and upload queue.
 - `stores/panel-sizes.ts` — Desired panel fractions, pixel bounds and legacy size migration; colocated tests.
 - `stores/people.ts` — Shared user-name/avatar signals and directory reload.
 - `stores/presence-store.ts` — Bounded subscriptions, presence/status signals and expiry clock.
@@ -270,6 +329,8 @@ Paths below are relative to each source root. `mod.rs` facades keep existing pub
 - `views/FileBrowser.tsx` — File navigation, filters, paging and viewer/open actions.
 - `views/NewMessage.tsx` — Choose an existing conversation for composing.
 - `views/Onboarding.tsx` — Sign-in/import presentation without business logic.
+- `views/ManualSignIn.tsx` — Manual session entry under Advanced.
+- `workers/document-worker.ts` — Parses spreadsheets and Word files off the main thread.
 - `views/Preferences.tsx` — Preferences shell, state loading, sections and confirmation routing.
 - `views/ProfilePanel.tsx` — Cached profile, local clock, presence and DM navigation.
 - `views/Rail.tsx` — Workspace navigation and self account-menu anchor.
@@ -451,9 +512,9 @@ Read/parse/validation errors disable desktop auto-import and preserve the broken
 Preferences displays a localized settings-read warning, including how to repair the file.
 The synthetic preview supports `?settingsError&preferences` and live failure/recovery events.
 
-Migrations are compiled by store/migrations.rs from numbered SQL files. Startup inspects schema_version, then rechecks under an IMMEDIATE transaction before applying pending files. Foreign keys are off during rebuilds, checked using pragma_foreign_key_check afterwards, then re-enabled. No checksum is stored; applied text is nevertheless immutable. For future schema work append a numbered file and MIGRATIONS entry, include old-schema/backfill tests, and rebuild any message-derived data from existing raw_json. Migration 0018 adds conversation activity_seen and local thread_reads cursors. Migration 0019 adds a nullable thread_sync.retry_after deadline; existing successful progress is unchanged.
+Migrations are compiled by store/migrations.rs from numbered SQL files. Startup inspects schema_version, then rechecks under an IMMEDIATE transaction before applying pending files. Foreign keys are off during rebuilds, checked using pragma_foreign_key_check afterwards, then re-enabled. No checksum is stored; applied text is nevertheless immutable. For future schema work append a numbered file and MIGRATIONS entry, include old-schema/backfill tests, and rebuild any message-derived data from existing raw_json. Migration 0018 adds conversation activity_seen and local thread_reads cursors. Migration 0019 adds a nullable thread_sync.retry_after deadline; existing successful progress is unchanged. Migration 0025 adds the covering index used by newest-first search, 0026 the sticky files.deleted flag, 0027 conversations.mention_count kept by triggers, and 0028 teams.history_floor_ts with sync_state.live_floor_ts, from which `archive.rs` decides that a message is archived and read-only.
 
-Every table (schema through 0023), with its writer and notable semantics:
+Every table (schema through 0028), with its writer and notable semantics:
 - `schema_version`: migration runner; version primary key and applied_at, separate from JSON v1.
 - `teams`: directory/auth sync; identity, self_user_id, workspace raw_json/icon; self change recounts unread.
 - `users`: directory/live/import; names, bot/deleted flags and raw_json profile fields.
