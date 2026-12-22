@@ -646,8 +646,8 @@ export const uk = {
   "Takes the session from the app. Nothing to type.": "Беремо сеанс із застосунку. Нічого вводити не треба.",
   "Not found on this computer.": "Не знайдено на цьому комп’ютері.",
   "Found": "Знайдено",
-  "Slack in a browser": "Slack у браузері",
-  "A Flek window opens. Sign in as you would in a browser.": "Відкриється вікно Flek. Увійдіть так само, як у браузері.",
+  "Sign in with email": "Увійти через пошту",
+  "Opens a separate Flek sign-in window. Flek cannot take a session from Chrome or Safari.": "Відкриється окреме вікно входу Flek. Взяти сеанс із Chrome чи Safari Flek не може.",
   "An email code works best.": "Найкраще працює код із електронної пошти.",
   "Continue": "Продовжити",
 } satisfies Dictionary;

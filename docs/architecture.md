@@ -328,8 +328,7 @@ See [mcp.md](mcp.md) for behaviour and setup.
 - `views/DirectMessages.tsx` — Stored DM list and group avatars.
 - `views/FileBrowser.tsx` — File navigation, filters, paging and viewer/open actions.
 - `views/NewMessage.tsx` — Choose an existing conversation for composing.
-- `views/Onboarding.tsx` — Sign-in/import presentation without business logic.
-- `views/ManualSignIn.tsx` — Manual session entry under Advanced.
+- `views/Onboarding.tsx` — Choice of session source (Slack desktop or the Flek sign-in window), without business logic.
 - `workers/document-worker.ts` — Parses spreadsheets and Word files off the main thread.
 - `views/Preferences.tsx` — Preferences shell, state loading, sections and confirmation routing.
 - `views/ProfilePanel.tsx` — Cached profile, local clock, presence and DM navigation.

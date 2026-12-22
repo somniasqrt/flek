@@ -639,8 +639,8 @@ export const en = {
   "Takes the session from the app. Nothing to type.": "Takes the session from the app. Nothing to type.",
   "Not found on this computer.": "Not found on this computer.",
   "Found": "Found",
-  "Slack in a browser": "Slack in a browser",
-  "A Flek window opens. Sign in as you would in a browser.": "A Flek window opens. Sign in as you would in a browser.",
+  "Sign in with email": "Sign in with email",
+  "Opens a separate Flek sign-in window. Flek cannot take a session from Chrome or Safari.": "Opens a separate Flek sign-in window. Flek cannot take a session from Chrome or Safari.",
   "An email code works best.": "An email code works best.",
   "Continue": "Continue",
 } as const;

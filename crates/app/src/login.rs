@@ -103,7 +103,7 @@ pub fn closed(app: &AppHandle) {
         state::set_status(
             app,
             Status::SignIn {
-                desktop: false,
+                desktop: state::desktop_installed(),
                 reason: None,
             },
         );
@@ -148,7 +148,7 @@ async fn finish(app: AppHandle, captured: Option<Captured>) {
         Err(reason) => state::set_status(
             &app,
             Status::SignIn {
-                desktop: false,
+                desktop: state::desktop_installed(),
                 reason: Some(reason),
             },
         ),

@@ -85,8 +85,8 @@ function SourceChooser(props: { desktop: boolean; reason: string | null; onClear
           />
           <span class="option-icon"><BrowserIcon /></span>
           <span class="option-text">
-            <strong>{t("Slack in a browser")}</strong>
-            <span class="muted">{t("A Flek window opens. Sign in as you would in a browser.")}</span>
+            <strong>{t("Sign in with email")}</strong>
+            <span class="muted">{t("Opens a separate Flek sign-in window. Flek cannot take a session from Chrome or Safari.")}</span>
             <span class="muted hint">{t("An email code works best.")}</span>
           </span>
         </label>

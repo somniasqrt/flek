@@ -35,7 +35,7 @@ first launch
          ▼
        auth.test → Keychain → close the window → back to the main window,
        which shows "Syncing messages…" and fills in as data arrives
-manual token entry: hidden under Advanced, last resort
+manual token entry: `flek login --manual` only, last resort
 ```
 
 The system browser is not an option: its cookies (and the HttpOnly `d`)

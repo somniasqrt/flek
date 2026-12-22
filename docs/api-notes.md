@@ -145,7 +145,8 @@ telemetry with values Flek cannot honestly produce), `accept-language`,
   Successful responses supply `team_id`, `user_id`, `team`, `user`, and `url`
   through the existing `AuthTest` type. Credentials are saved only after success
   (and after matching `--team`, if supplied by the CLI).
-- The main sign-in screen hides masked fields under **Advanced**. In browser
+- Available only as `flek login --manual`; the app's sign-in screen no longer
+  offers it. In browser
   DevTools, use **Application** (**Storage** in Firefox): **Local Storage →
   https://app.slack.com → localConfig_v2 → teams.<team>.token** for the token,
   and **Cookies → https://app.slack.com → d** for the cookie. Both must come
