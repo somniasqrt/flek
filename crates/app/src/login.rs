@@ -44,24 +44,19 @@ const CAPTURE_SCRIPT: &str = r#"
 })();
 "#;
 
-/// Slack opens a chosen workspace with `window.open`, sometimes as an empty tab
-/// that gets its address later. There are no tabs here, so hand the page its own
-/// window instead: whatever address it sets loads in place. Links to other sites
-/// keep the native path (`on_new_window`).
-const SAME_WINDOW_SCRIPT: &str = r#"
+/// The "Open" links next to workspaces point to app.slack.com, but Slack's own
+/// click handler fails in this window and swallows the click. Follow the link
+/// in place before that handler runs.
+const OPEN_WORKSPACE_SCRIPT: &str = r#"
 (function () {
   if (window !== window.top || !/(^|\.)slack\.com$/.test(location.hostname)) return;
-  var nativeOpen = window.open;
-  window.open = function (url) {
-    if (url === undefined || url === null || url === "" || String(url) === "about:blank") return window;
-    var target;
-    try { target = new URL(url, location.href); } catch (e) { return null; }
-    if (target.protocol === "https:" && /(^|\.)slack\.com$/.test(target.hostname)) {
-      location.href = target.href;
-      return window;
-    }
-    return nativeOpen.apply(window, arguments);
-  };
+  window.addEventListener("click", function (event) {
+    var link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
+    if (!link || link.protocol !== "https:" || link.host !== "app.slack.com") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    location.href = link.href;
+  }, true);
 })();
 "#;
 
@@ -93,7 +88,7 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
         .inner_size(520.0, 760.0)
         .incognito(true)
         .initialization_script(CAPTURE_SCRIPT)
-        .initialization_script(SAME_WINDOW_SCRIPT)
+        .initialization_script(OPEN_WORKSPACE_SCRIPT)
         // Slack opens a chosen workspace in a new tab. This window has no tabs,
         // so continue in place; other sites belong in the user's browser.
         .on_new_window(move |url, _| {
