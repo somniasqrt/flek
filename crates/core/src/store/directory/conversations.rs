@@ -207,6 +207,9 @@ pub struct ConversationRow {
     pub latest_ts: Option<String>,
     /// The other person of a DM, for their avatar.
     pub dm_user_id: Option<String>,
+    /// A DM that was opened once but never used: its whole history was read and
+    /// Slack reports no message either. Slack hides these from its lists.
+    pub empty: bool,
 }
 
 /// Conversations of a team: channels first, then group DMs and DMs, by label.
@@ -226,7 +229,13 @@ pub fn list_conversations_including(
             WHEN notification = 'muted' THEN 0
             ELSE unread_count END, latest_ts, dm_user_id, last_read, starred, notification,
                 COALESCE(json_extract(raw_json, '$.is_general'), 0), is_member, notification_explicit,
-                mention_count
+                mention_count,
+                conversations.kind IN ('im', 'mpim')
+                AND conversations.message_count = 0
+                AND COALESCE(conversations.remote_latest, '0') < '1'
+                AND conversations.dm_user_id IS NOT (SELECT self_user_id FROM teams WHERE teams.id = conversations.team_id)
+                AND EXISTS (SELECT 1 FROM sync_state s
+                    WHERE s.conversation_id = conversations.id AND s.complete = 1)
             FROM conversations
             WHERE team_id = ?1
             AND (?2
@@ -258,6 +267,7 @@ pub fn list_conversations_including(
                 mentions: r.get(15)?,
                 latest_ts: r.get(7)?,
                 dm_user_id: r.get(8)?,
+                empty: r.get(16)?,
             })
         })?
         .collect::<Result<_, _>>()?;

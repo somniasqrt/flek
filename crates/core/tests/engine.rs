@@ -510,3 +510,73 @@ async fn engine_retries_partial_pass_without_reconnecting_socket() {
     assert_eq!(connections.load(std::sync::atomic::Ordering::SeqCst), 1);
     socket.abort();
 }
+
+/// Files can take minutes on a first sync; the DM list and the message authors
+/// must not wait for them with bare initials.
+#[tokio::test]
+async fn avatars_are_requested_before_any_file_download() {
+    let s = MockServer::start().await;
+    let store = Store::open_in_memory().unwrap();
+    let user = |id: &str| json!({"id": id, "team_id": "T1", "name": id, "profile": {"image_72": format!("{}/avatar/{id}.png", s.uri())}});
+    Mock::given(path("/users.list"))
+        .respond_with(ok(json!({"members": [user("UDM"), user("UAUTHOR")]})))
+        .mount(&s)
+        .await;
+    Mock::given(path("/client.counts"))
+        .respond_with(ok(json!({"channels": []})))
+        .mount(&s)
+        .await;
+    Mock::given(path("/users.conversations"))
+        .respond_with(ok(json!({"channels": [
+            {"id": "C1", "name": "alpha", "is_channel": true},
+            {"id": "D1", "is_im": true, "user": "UDM"}
+        ]})))
+        .mount(&s)
+        .await;
+    let file = json!({"id": "F1", "name": "a.pdf", "mimetype": "application/pdf", "size": 5,
+        "url_private_download": format!("{}/download/F1/a.pdf", s.uri())});
+    Mock::given(path("/conversations.history"))
+        .and(field("channel", "C1"))
+        .respond_with(ok(json!({"has_more": false, "messages": [
+            {"ts": ago(3600), "user": "UAUTHOR", "text": "file", "files": [file]}
+        ]})))
+        .mount(&s)
+        .await;
+    Mock::given(path("/conversations.history"))
+        .and(field("channel", "D1"))
+        .respond_with(ok(json!({"has_more": false, "messages": []})))
+        .mount(&s)
+        .await;
+    // The mock server's address is private, so the pictures are refused, but
+    // each attempt is recorded: count them when the first file is requested.
+    let at_file = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let (seen, db) = (at_file.clone(), store.clone());
+    Mock::given(path("/download/F1/a.pdf"))
+        .respond_with(move |_: &wiremock::Request| {
+            let tried: i64 = db
+                .with_read(|c| {
+                    Ok(c.query_row(
+                        "SELECT COUNT(*) FROM link_images WHERE url LIKE '%/avatar/%'",
+                        [],
+                        |r| r.get(0),
+                    )?)
+                })
+                .unwrap();
+            seen.lock().unwrap().get_or_insert(tried);
+            ResponseTemplate::new(200).set_body_raw(b"%PDF-".to_vec(), "application/pdf")
+        })
+        .mount(&s)
+        .await;
+    let cache = tempfile::tempdir().unwrap();
+    let mut e = engine(&s, &store, &bus(), 3600);
+    e.options.files = Some((cache.path().to_path_buf(), None));
+    start(&e).await;
+    assert_eq!(*at_file.lock().unwrap(), Some(2));
+
+    // The DM was read to its beginning and has nothing in it.
+    let rows = store
+        .with_read(|c| flek_core::store::directory::list_conversations(c, "T1"))
+        .unwrap();
+    let empty: Vec<_> = rows.iter().map(|r| (r.id.as_str(), r.empty)).collect();
+    assert_eq!(empty, [("C1", false), ("D1", true)]);
+}

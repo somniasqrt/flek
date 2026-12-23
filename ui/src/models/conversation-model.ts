@@ -59,3 +59,9 @@ export function notificationPreference(c: {
   if (c.notification_explicit && c.notification) return c.notification;
   return c.kind === "im" || c.kind === "mpim" ? "all" : "mentions";
 }
+
+/// Never-used DMs stay out of the lists unless the user is looking at one or
+/// starred it. Searching still finds them.
+export function isListed(c: { id: string; empty?: boolean; starred?: boolean }, selected: string | null) {
+  return !c.empty || !!c.starred || c.id === selected;
+}

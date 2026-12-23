@@ -380,20 +380,33 @@ pub async fn download_link_images(
 }
 
 /// Downloads avatars of the people the timeline shows, straight from Slack's
-/// CDN (public URLs, no session), like the Slack client does.
+/// CDN (public URLs, no session), like the Slack client does. `on_batch` runs
+/// after every few pictures, so that they appear while the rest still load.
 pub async fn download_avatars(
     client: &Client,
     store: &Store,
     cache_dir: &Path,
     team_id: &str,
+    on_batch: impl Fn(),
 ) -> Result<usize> {
     prepare_images(store, cache_dir).await?;
     let team = team_id.to_owned();
     let urls = store
         .read(move |c| crate::store::directory::avatars_to_fetch(c, &team, LINK_IMAGES_PER_PASS))
         .await?;
-    fetch_images(client, store, cache_dir, None, urls).await
+    let mut total = 0;
+    for batch in urls.chunks(AVATARS_PER_BATCH) {
+        let fetched = fetch_images(client, store, cache_dir, None, batch.to_vec()).await?;
+        if fetched > 0 {
+            on_batch();
+        }
+        total += fetched;
+    }
+    Ok(total)
 }
+
+/// Avatars fetched between two UI refreshes.
+const AVATARS_PER_BATCH: usize = 8;
 
 /// Custom emoji images to fetch in one pass at most.
 const EMOJI_PER_PASS: usize = 100;

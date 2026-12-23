@@ -72,7 +72,13 @@ pub fn resolve(conn: &Connection, team: &str, query: &str, mode: Match) -> Resul
                 CASE
             WHEN json_valid(u.raw_json) THEN json_extract(u.raw_json, '$.profile.email') END, c.last_read,
                 c.starred, c.notification, COALESCE(json_extract(c.raw_json, '$.is_general'), 0),
-                c.is_member, c.notification_explicit, c.mention_count
+                c.is_member, c.notification_explicit, c.mention_count,
+                c.kind IN ('im', 'mpim')
+                AND c.message_count = 0
+                AND COALESCE(c.remote_latest, '0') < '1'
+                AND c.dm_user_id IS NOT (SELECT self_user_id FROM teams WHERE teams.id = c.team_id)
+                AND EXISTS (SELECT 1 FROM sync_state s
+                    WHERE s.conversation_id = c.id AND s.complete = 1)
             FROM conversations c
             LEFT JOIN users u ON u.id = c.dm_user_id
             WHERE c.team_id = ?1
@@ -101,6 +107,7 @@ pub fn resolve(conn: &Connection, team: &str, query: &str, mode: Match) -> Resul
             mentions: r.get(20)?,
             latest_ts: r.get(7)?,
             dm_user_id: r.get(8)?,
+            empty: r.get(21)?,
         };
         let mut aliases = vec![row.label.clone()];
         for i in 9..14 {

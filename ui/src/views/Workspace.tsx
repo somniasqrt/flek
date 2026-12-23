@@ -16,7 +16,7 @@ import ChannelPanel from "./ChannelPanel";
 import ChannelBrowser from "./ChannelBrowser";
 import CreateChannel from "./CreateChannel";
 import ChannelsMenu from "../components/ChannelsMenu";
-import { hasUnread } from "../models/conversation-model";
+import { hasUnread, isListed } from "../models/conversation-model";
 import ProfilePanel from "./ProfilePanel";
 import Rail from "./Rail";
 import ActivityView from "./ActivityView";
@@ -111,6 +111,7 @@ export default function Workspace(props: { status: Ready }) {
                   mutedIds={conversations
                     .filter((c) => c.notification === "muted")
                     .map((c) => c.id)}
+                  emptyIds={conversations.filter((c) => !isListed(c, null)).map((c) => c.id)}
                   me={props.status.user_id}
                   selected={selected()}
                   onContext={setMenu}

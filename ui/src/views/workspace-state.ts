@@ -438,7 +438,7 @@ export function useWorkspace(props: { status: Ready }) {
           if (channelDetails() === c.id) return setChannelDetails(null);
           return details(c);
       }
-      const rows = sidebarOrder(conversations, settings().dm_sort, locale(), settings().show_muted);
+      const rows = sidebarOrder(conversations, settings().dm_sort, locale(), settings().show_muted, selected());
       const next = adjacentConversation(rows, selected(), action.startsWith("previous") ? -1 : 1, action.endsWith("unread"));
       if (next) {
         chooseView("home");

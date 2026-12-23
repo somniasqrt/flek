@@ -169,7 +169,7 @@ async fn avatars_of_authors_are_cached() {
     .unwrap();
     let cache = tempfile::tempdir().unwrap();
     assert_eq!(
-        download_avatars(&client, &store, cache.path(), "T1")
+        download_avatars(&client, &store, cache.path(), "T1", || {})
             .await
             .unwrap(),
         0
@@ -191,7 +191,7 @@ async fn avatars_of_authors_are_cached() {
         )))
     );
     assert_eq!(
-        download_avatars(&client, &store, cache.path(), "T1")
+        download_avatars(&client, &store, cache.path(), "T1", || {})
             .await
             .unwrap(),
         0

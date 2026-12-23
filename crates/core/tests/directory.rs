@@ -391,3 +391,54 @@ async fn malformed_listing_never_clears_membership() {
         })
         .unwrap();
 }
+
+#[test]
+fn only_fully_read_and_never_used_dms_are_empty() {
+    let store = Store::open_in_memory().unwrap();
+    let empty = |sql: &str| -> Vec<String> {
+        store
+            .with_conn(|c| {
+                c.execute_batch(sql)?;
+                Ok(directory::list_conversations(c, "T1")?
+                    .into_iter()
+                    .filter(|r| r.empty)
+                    .map(|r| r.id)
+                    .collect())
+            })
+            .unwrap()
+    };
+    // Not read yet: a DM may still turn out to have messages.
+    assert!(empty(
+        "INSERT INTO teams (id, name, self_user_id) VALUES ('T1', 'Team', 'UME');
+         INSERT INTO users (id, team_id, name) VALUES ('U1', 'T1', 'one'), ('UME', 'T1', 'me');
+         INSERT INTO conversations (id, team_id, kind, name, dm_user_id) VALUES
+            ('C1', 'T1', 'public_channel', 'general', NULL),
+            ('D1', 'T1', 'im', NULL, 'U1'), ('DME', 'T1', 'im', NULL, 'UME'),
+            ('G1', 'T1', 'mpim', 'mpdm', NULL);"
+    )
+    .is_empty());
+    // Channels and the DM with yourself always stay.
+    assert_eq!(
+        empty(
+            "INSERT INTO sync_state (conversation_id, complete, updated_at)
+             SELECT id, 1, 0 FROM conversations;"
+        )
+        .len(),
+        2
+    );
+    assert_eq!(
+        empty("UPDATE conversations SET remote_latest = '0000000000.000000' WHERE id = 'D1';")
+            .len(),
+        2
+    );
+    // Slack knows a message (for example past the 90 days): keep it listed.
+    assert_eq!(
+        empty("UPDATE conversations SET remote_latest = '1700000000.000001' WHERE id = 'D1';"),
+        ["G1"]
+    );
+    assert!(empty(
+        "INSERT INTO messages (conversation_id, ts, user_id, text, raw_json)
+         VALUES ('G1', '1700000000.000001', 'U1', 'hi', '{}');"
+    )
+    .is_empty());
+}

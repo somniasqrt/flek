@@ -15,6 +15,7 @@ import { listTime } from "../models/time";
 export default function DirectMessages(props: {
   rows: DirectMessage[];
   mutedIds: string[];
+  emptyIds: string[];
   me: string;
   selected: string | null;
   onSelect: (id: string) => void;
@@ -28,6 +29,7 @@ export default function DirectMessages(props: {
       props.rows.filter(
         (r) =>
           r.label.toLowerCase().includes(query().trim().toLowerCase()) &&
+          (!!query().trim() || r.id === props.selected || !props.emptyIds.includes(r.id)) &&
           (!unread() || (r.unread ?? 0) > 0),
       ),
       settings().dm_sort,

@@ -283,14 +283,24 @@ impl Engine {
             catch_up_only: true,
             ..Default::default()
         };
-        self.walk(limiter, &fresh, &fast, Walk::Fast, &mut stats)
-            .await?;
-
-        if let Some((cache, max)) = &o
+        let files = o
             .files
             .as_ref()
-            .filter(|_| !(first && o.skip_files_first_pass))
-        {
+            .filter(|_| !(first && o.skip_files_first_pass));
+        let cache = files.map(|(cache, _)| cache.as_path());
+        // The people of the DM list are known already: fetch their avatars next
+        // to the messages, not after them. A failed walk stops both.
+        tokio::try_join!(
+            self.walk(limiter, &fresh, &fast, Walk::Fast, &mut stats),
+            async {
+                self.fetch_avatars(cache).await;
+                Ok(())
+            }
+        )?;
+        // Then the authors just stored, before the files, which can take minutes.
+        self.fetch_avatars(cache).await;
+
+        if let Some((cache, max)) = &files {
             let bus = self.bus.clone();
             let f = download_files(&self.client, &self.store, cache, *max, |done, total| {
                 let _ = bus.send(Change::Progress(Progress::Files { done, total }));
@@ -308,13 +318,6 @@ impl Engine {
                 tracing::warn!(error = %e, "link preview images failed");
             }
             let team = &self.me.team_id;
-            let avatars =
-                crate::sync::files::download_avatars(&self.client, &self.store, cache, team)
-                    .await
-                    .unwrap_or_else(|e| {
-                        tracing::warn!(error = %e, "avatars failed");
-                        0
-                    });
             let emoji =
                 crate::sync::files::download_custom_emoji(&self.client, &self.store, cache, team)
                     .await
@@ -322,8 +325,8 @@ impl Engine {
                         tracing::warn!(error = %e, "custom emoji images failed");
                         0
                     });
-            // Avatars and emoji are part of the directory as the UI sees it.
-            if avatars + emoji > 0 {
+            // Emoji are part of the directory as the UI sees it.
+            if emoji > 0 {
                 let _ = self.bus.send(Change::Directory);
             }
         }
@@ -363,6 +366,26 @@ impl Engine {
             }
         }
         Ok(stats)
+    }
+
+    /// Avatars are part of the directory as the UI sees it; failures only leave
+    /// initials in their place.
+    async fn fetch_avatars(&self, cache: Option<&std::path::Path>) {
+        let Some(cache) = cache else { return };
+        let shown = || {
+            let _ = self.bus.send(Change::Directory);
+        };
+        if let Err(e) = crate::sync::files::download_avatars(
+            &self.client,
+            &self.store,
+            cache,
+            &self.me.team_id,
+            shown,
+        )
+        .await
+        {
+            tracing::warn!(error = %e, "avatars failed");
+        }
     }
 
     /// Whether the refresh window was last re-read `refresh_every` or longer ago.

@@ -5,7 +5,7 @@ import { settings } from "../stores/settings";
 import { sortDms } from "../models/settings-model";
 import type { Conversation } from "../api";
 import { isContextKey, menuTarget, type ConversationMenuTarget } from "../components/ConversationMenu";
-import { hasUnread, sidebarBadge } from "../models/conversation-model";
+import { hasUnread, isListed, sidebarBadge } from "../models/conversation-model";
 import Avatar from "../components/Avatar";
 import CustomStatus from "../components/CustomStatus";
 import { presenceOf, statuses } from "../stores/presence-store";
@@ -29,7 +29,7 @@ export default function Sidebar(props: {
   const live = () => {
     const q = query().trim().toLowerCase();
     return props.conversations.filter(
-      (c) => !c.is_archived && (!q || c.label.toLowerCase().includes(q)),
+      (c) => !c.is_archived && (q ? c.label.toLowerCase().includes(q) : isListed(c, props.selected)),
     );
   };
   const normal = () => live().filter((c) => !c.starred && c.notification !== "muted");

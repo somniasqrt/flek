@@ -1,4 +1,5 @@
 import test from "node:test";
+import { isListed } from "./conversation-model.ts";
 import assert from "node:assert/strict";
 import {
   firstUnread,
@@ -63,4 +64,14 @@ test("header menus hang from their right edge and stay inside the window", () =>
   assert.deepEqual(conversationMenuPosition(100, 50, 240, 300, 1000, 800, true), { left: 8, top: 50 });
   assert.deepEqual(conversationMenuPosition(990, 700, 240, 300, 1000, 800, false), { left: 752, top: 492 });
   assert.deepEqual(conversationMenuPosition(-5, -5, 240, 300, 1000, 800, false), { left: 8, top: 8 });
+});
+
+test("a never-used DM is listed only while open or starred", () => {
+  const dm = { id: "D1", empty: true };
+  assert.equal(isListed(dm, null), false);
+  assert.equal(isListed(dm, "D2"), false);
+  assert.equal(isListed(dm, "D1"), true);
+  assert.equal(isListed({ ...dm, starred: true }, null), true);
+  assert.equal(isListed({ id: "D1", empty: false }, null), true);
+  assert.equal(isListed({ id: "D1" }, null), true);
 });

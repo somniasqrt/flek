@@ -1,4 +1,5 @@
 import type { Conversation } from "../api";
+import { isListed } from "./conversation-model.ts";
 import { sortDms } from "./settings-model.ts";
 
 export function sidebarOrder(
@@ -6,8 +7,9 @@ export function sidebarOrder(
   sort: "recent" | "name",
   locale: string,
   muted: boolean,
+  selected: string | null = null,
 ) {
-  const live = rows.filter((c) => !c.is_archived);
+  const live = rows.filter((c) => !c.is_archived && isListed(c, selected));
   const normal = live.filter((c) => !c.starred && c.notification !== "muted");
   return [
     ...live.filter((c) => c.starred && c.notification !== "muted"),

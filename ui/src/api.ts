@@ -64,6 +64,8 @@ export type Conversation = {
   latest_ts: string | null;
   /// The other person of a DM, for their avatar.
   dm_user_id: string | null;
+  /// A DM opened once but never used; lists leave it out like Slack does.
+  empty?: boolean;
 };
 
 export type FileRef = {
