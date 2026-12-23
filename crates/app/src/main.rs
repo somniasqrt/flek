@@ -13,6 +13,7 @@ mod login;
 mod navigation;
 mod notifications;
 mod platform;
+mod signin_window;
 mod state;
 mod tray;
 mod window_size;

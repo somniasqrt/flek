@@ -105,7 +105,7 @@ Native behavior still needs M7.1.6 verification.
 `.github/workflows/ci.yml` runs formatting, workspace clippy, Rust tests and UI
 check/test/build on `macos-latest` and `windows-latest`. A dependent Windows job
 runs Tauri's release build and uploads both MSI (WiX) and EXE (NSIS) installers as
-`flek-windows-x64-installers` for 14 days. Pushes to main, pull requests and manual
+`flek-windows-x64-installers-UNTESTED` for 14 days. Pushes to main, pull requests and manual
 workflow dispatches trigger it. Nothing is published as a release.
 
 `tauri.windows.conf.json` overrides only Windows packaging: MSI/NSIS targets,

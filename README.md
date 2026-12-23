@@ -26,6 +26,7 @@ automated tests are done, but it still needs a check against real Slack
 | Status | Feature |
 |---|---|
 | working | Zero-click login: import the session from the installed Slack desktop app (one macOS Keychain prompt) |
+| working | Email sign-in in a Flek window, for people without the Slack desktop app (macOS) |
 | working | Credentials stored only in the macOS Keychain |
 | working | Resumable backfill of all available history into SQLite, with threads, reactions and files |
 | working | Live updates over websocket, surviving network drops and sleep |
@@ -42,7 +43,7 @@ automated tests are done, but it still needs a check against real Slack
 | mock-tested | [Guarded writes and live events for scripts and agents](docs/cli.md) |
 | app check pending | [MCP server](docs/mcp.md) for Claude Desktop: reads the archive, sends only after a native macOS confirmation |
 | app check pending | Obsidian export, Preferences, English/Ukrainian interface |
-| CI only | Windows: builds, passes tests and produces installers, never run on a real machine |
+| **untested** | **Windows**: CI builds an installer, but nobody has ever run Flek on a real Windows machine. Sign-in may not work |
 | planned | Persistent send queue: failed messages are lost when the app restarts |
 | planned | Typing indicator, clickable mentions, Threads and All unreads screens |
 | out of scope | Huddles, calls, canvases, workflows; use "Open in Slack" instead |
@@ -93,6 +94,14 @@ macOS 13 or newer and works on Apple Silicon and Intel.
    shows the commands for Claude Code and for `flek` in a terminal.
 
 To update, replace Flek in Applications. macOS may ask for Keychain access again.
+
+## Windows is untested
+
+GitHub Actions builds a Windows installer on every push, and the automated tests
+pass there, but Flek has never been started on a real Windows machine. Expect
+problems, starting with sign-in. The bundled `flek` command, the Claude button
+and sending through MCP are not available there yet. If you try it, please report
+what happens.
 
 ## Building from source
 

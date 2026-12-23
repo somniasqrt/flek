@@ -8,6 +8,11 @@ publish.workspace = true
 name = "flek-app"
 path = "src/main.rs"
 
+# Needs the main thread for a real window, which the test harness does not give.
+[[test]]
+name = "signin_window"
+harness = false
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

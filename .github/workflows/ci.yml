@@ -56,7 +56,7 @@ jobs:
       - run: npm run tauri -- build --target x86_64-pc-windows-msvc --bundles msi,nsis --ci
       - uses: actions/upload-artifact@v4
         with:
-          name: flek-windows-x64-installers
+          name: flek-windows-x64-installers-UNTESTED
           path: |
             target/x86_64-pc-windows-msvc/release/bundle/msi/*.msi
             target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
