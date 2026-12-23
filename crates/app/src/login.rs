@@ -46,15 +46,27 @@ const CAPTURE_SCRIPT: &str = r#"
 
 /// The "Open" links next to workspaces point to app.slack.com, but Slack's own
 /// click handler fails in this window and swallows the click. Follow the link
-/// in place before that handler runs.
+/// in place before that handler runs. The page stays on screen for a second or
+/// two, and a second click would cancel the first one, so ignore repeats and
+/// dim the link meanwhile.
 const OPEN_WORKSPACE_SCRIPT: &str = r#"
 (function () {
   if (window !== window.top || !/(^|\.)slack\.com$/.test(location.hostname)) return;
+  var opening = false;
   window.addEventListener("click", function (event) {
     var link = event.target && event.target.closest ? event.target.closest("a[href]") : null;
     if (!link || link.protocol !== "https:" || link.host !== "app.slack.com") return;
     event.preventDefault();
     event.stopImmediatePropagation();
+    if (opening) return;
+    opening = true;
+    link.style.opacity = "0.5";
+    document.documentElement.style.cursor = "progress";
+    setTimeout(function () {
+      opening = false;
+      link.style.opacity = "";
+      document.documentElement.style.cursor = "";
+    }, 15000);
     location.href = link.href;
   }, true);
 })();
@@ -92,6 +104,7 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
         // Slack opens a chosen workspace in a new tab. This window has no tabs,
         // so continue in place; other sites belong in the user's browser.
         .on_new_window(move |url, _| {
+            trace_page("new tab", &url);
             let app = popup_handle.clone();
             match popup_target(&url) {
                 Popup::SameWindow => {
@@ -107,6 +120,11 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
                 Popup::Ignore => {}
             }
             NewWindowResponse::Deny
+        })
+        .on_page_load(|_, payload| {
+            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                trace_page("loaded", payload.url());
+            }
         })
         .on_navigation(move |url| {
             // The page offers to launch the official app; sign-in stays here.
@@ -231,6 +249,34 @@ fn popup_target(url: &Url) -> Popup {
     }
 }
 
+/// Development builds print which sign-in page is open, to debug the flow.
+fn trace_page(step: &str, url: &Url) {
+    if cfg!(debug_assertions) {
+        eprintln!("sign-in: {step} {}", public_page(url));
+    }
+}
+
+/// Host and plain-word path parts only: sign-in URLs can carry one-time codes.
+fn public_page(url: &Url) -> String {
+    let path: Vec<&str> = url
+        .path_segments()
+        .into_iter()
+        .flatten()
+        .map(|part| {
+            let plain = part.len() <= 20
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || matches!(b, b'-' | b'_'));
+            if plain {
+                part
+            } else {
+                "…"
+            }
+        })
+        .collect();
+    format!("{}/{}", url.host_str().unwrap_or("-"), path.join("/"))
+}
+
 /// Only the actual HTTPS Slack app page can hand off a captured session.
 fn completion_allowed(current: Option<&Url>, destination: &Url) -> bool {
     current.is_some_and(|url| {
@@ -320,6 +366,26 @@ mod tests {
             ("file:///tmp/a", Popup::Ignore),
         ] {
             assert_eq!(popup_target(&Url::parse(url).unwrap()), expected, "{url}");
+        }
+    }
+
+    #[test]
+    fn traced_pages_hide_codes_queries_and_fragments() {
+        for (url, shown) in [
+            (
+                "https://fake.slack.com/z-app-123-abc?token=1#x",
+                "fake.slack.com/…",
+            ),
+            (
+                "https://app.slack.com/client/T0FAKE",
+                "app.slack.com/client/…",
+            ),
+            (
+                "https://fake.slack.com/ssb/redirect?code=9",
+                "fake.slack.com/ssb/redirect",
+            ),
+        ] {
+            assert_eq!(public_page(&Url::parse(url).unwrap()), shown);
         }
     }
 
