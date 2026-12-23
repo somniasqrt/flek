@@ -7,10 +7,12 @@
 //! HttpOnly, so it is read from the webview's native cookie store. The
 //! window has no IPC access (no capability names it).
 
+use std::sync::atomic::{AtomicBool, Ordering};
+
 use flek_core::auth::{self, OriginKind, SessionOrigin};
 use flek_core::Secret;
 use serde::Deserialize;
-use tauri::webview::NewWindowResponse;
+use tauri::webview::{Cookie, NewWindowResponse};
 use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::state::{self, AppState, Status};
@@ -72,6 +74,22 @@ const OPEN_WORKSPACE_SCRIPT: &str = r#"
 })();
 "#;
 
+/// Follows the page's own link to the web client, or opens the client directly
+/// when the link does not appear. Runs once per sign-in window.
+const CONTINUE_IN_BROWSER_SCRIPT: &str = r#"
+(function () {
+  if (!/(^|\.)slack\.com$/.test(location.hostname) || location.hostname === "app.slack.com") return;
+  var tries = 0;
+  (function next() {
+    var link = Array.prototype.find.call(document.querySelectorAll("a[href]"), function (a) {
+      return a.protocol === "https:" && a.host === "app.slack.com";
+    });
+    if (!link && tries++ < 15) { setTimeout(next, 200); return; }
+    location.href = link ? link.href : "https://app.slack.com/";
+  })();
+})();
+"#;
+
 #[derive(Deserialize)]
 struct Captured {
     teams: Vec<CapturedTeam>,
@@ -91,6 +109,7 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
     }
     let handle = app.clone();
     let popup_handle = app.clone();
+    let continued = AtomicBool::new(false);
     let url: Url = SLACK_URL.parse().expect("valid URL");
     let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
         .title(crate::i18n::t(
@@ -127,8 +146,17 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
             }
         })
         .on_navigation(move |url| {
-            // The page offers to launch the official app; sign-in stays here.
+            // The "Launching…" page tries to open the official app and then waits.
+            // Refuse, and take its "use Slack in your browser" way instead.
             if url.scheme() == "slack" {
+                if !continued.swap(true, Ordering::Relaxed) {
+                    let app = handle.clone();
+                    tauri::async_runtime::spawn(async move {
+                        if let Some(w) = app.get_webview_window(LABEL) {
+                            let _ = w.eval(CONTINUE_IN_BROWSER_SCRIPT);
+                        }
+                    });
+                }
                 return false;
             }
             if url.host_str() != Some(DONE_HOST) {
@@ -175,15 +203,14 @@ async fn finish(app: AppHandle, captured: Option<Captured>) {
     // Sign-out cannot race a pending auth.test and let it save credentials later.
     let _maintenance = state.maintenance.lock().await;
     let result = async {
-        let mut captured =
-            captured.ok_or_else(|| "the sign-in page sent nothing usable".to_owned())?;
+        let mut captured = captured.ok_or_else(|| "signin_page_invalid".to_owned())?;
         captured.user_agent = bounded_page_text(&captured.user_agent, 512);
         if captured.teams.is_empty() || captured.teams.len() > 64 {
-            return Err("invalid sign-in workspace count".to_owned());
+            return Err("signin_page_invalid".to_owned());
         }
         let window = app
             .get_webview_window(LABEL)
-            .ok_or_else(|| "the sign-in window is gone".to_owned())?;
+            .ok_or_else(|| "signin_window_closed".to_owned())?;
         let cookie = session_cookie(&window)?;
         let origin = SessionOrigin::new(OriginKind::Webview, captured.user_agent);
         let creds = &app.state::<AppState>().creds;
@@ -205,13 +232,17 @@ async fn finish(app: AppHandle, captured: Option<Captured>) {
     // Status first, then close: closing reports an abandoned sign-in.
     match result {
         Ok(session) => state::start(&app, session),
-        Err(reason) => state::set_status(
-            &app,
-            Status::SignIn {
-                desktop: state::desktop_installed(),
-                reason: Some(reason),
-            },
-        ),
+        Err(reason) => {
+            // Codes and core error texts only; neither carries a secret.
+            eprintln!("sign-in failed: {reason}");
+            state::set_status(
+                &app,
+                Status::SignIn {
+                    desktop: state::desktop_installed(),
+                    reason: Some(reason),
+                },
+            );
+        }
     }
     if let Some(w) = app.get_webview_window(LABEL) {
         let _ = w.destroy();
@@ -219,16 +250,25 @@ async fn finish(app: AppHandle, captured: Option<Captured>) {
     crate::show_main(&app);
 }
 
-/// The HttpOnly `d` cookie from the webview's cookie store.
+/// The HttpOnly `d` cookie from the webview's cookie store. It is set for
+/// `.slack.com`, and on macOS `cookies_for_url` only returns cookies whose domain
+/// equals the host exactly, so read them all and match the domain here.
 fn session_cookie(window: &WebviewWindow) -> Result<Secret, String> {
-    let url: Url = SLACK_URL.parse().expect("valid URL");
-    window
-        .cookies_for_url(url)
-        .map_err(|e| format!("cannot read the webview cookies: {e}"))?
-        .into_iter()
-        .find(|c| c.name() == "d" && c.value().starts_with("xoxd-"))
+    let cookies = window
+        .cookies()
+        .map_err(|_| "signin_cookie_unreadable".to_owned())?;
+    pick_session_cookie(&cookies).ok_or_else(|| "signin_cookie_missing".to_owned())
+}
+
+fn pick_session_cookie(cookies: &[Cookie<'static>]) -> Option<Secret> {
+    cookies
+        .iter()
+        .find(|c| {
+            c.name() == "d"
+                && c.value().starts_with("xoxd-")
+                && matches!(c.domain(), Some("slack.com" | "app.slack.com"))
+        })
         .map(|c| Secret::new(c.value().to_owned()))
-        .ok_or_else(|| "signed in, but the session cookie is missing".to_owned())
 }
 
 #[derive(Debug, PartialEq)]
@@ -366,6 +406,29 @@ mod tests {
             ("file:///tmp/a", Popup::Ignore),
         ] {
             assert_eq!(popup_target(&Url::parse(url).unwrap()), expected, "{url}");
+        }
+    }
+
+    #[test]
+    fn session_cookie_is_found_on_the_parent_domain_only() {
+        let cookie = |name: &'static str, value: &'static str, domain: &'static str| {
+            Cookie::build((name, value)).domain(domain).build()
+        };
+        let noise = [
+            cookie("d", "xoxd-evil", "slack.com.evil.test"),
+            cookie("d", "xoxd-other", "files.slack.com"),
+            cookie("d", "other", ".slack.com"),
+            cookie("d-s", "xoxd-no", ".slack.com"),
+        ];
+        assert!(pick_session_cookie(&noise).is_none());
+        for domain in [".slack.com", "slack.com", "app.slack.com"] {
+            let mut cookies = noise.to_vec();
+            cookies.push(cookie("d", "xoxd-fake%2B", domain));
+            assert_eq!(
+                pick_session_cookie(&cookies).unwrap().expose(),
+                "xoxd-fake%2B",
+                "{domain}"
+            );
         }
     }
 
