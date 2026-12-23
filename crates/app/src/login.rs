@@ -7,7 +7,7 @@
 //! HttpOnly, so it is read from the webview's native cookie store. The
 //! window has no IPC access (no capability names it).
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use flek_core::auth::{self, OriginKind, SessionOrigin};
 use flek_core::Secret;
@@ -74,18 +74,21 @@ const OPEN_WORKSPACE_SCRIPT: &str = r#"
 })();
 "#;
 
-/// Follows the page's own link to the web client, or opens the client directly
-/// when the link does not appear. Runs once per sign-in window.
+/// Follows the page's own link to the web client. Without one it opens the
+/// workspace's `/messages`, which leads there; app.slack.com alone would show
+/// Slack's home page. Limited per window, so it cannot loop.
 const CONTINUE_IN_BROWSER_SCRIPT: &str = r#"
 (function () {
   if (!/(^|\.)slack\.com$/.test(location.hostname) || location.hostname === "app.slack.com") return;
   var tries = 0;
   (function next() {
     var link = Array.prototype.find.call(document.querySelectorAll("a[href]"), function (a) {
-      return a.protocol === "https:" && a.host === "app.slack.com";
+      if (a.protocol !== "https:" || !/(^|\.)slack\.com$/.test(a.host)) return false;
+      return a.host === "app.slack.com" || /in_browser/.test(a.getAttribute("data-qa") || "") ||
+        (a.host === location.host && /^\/(messages|client)(\/|$)/.test(a.pathname));
     });
     if (!link && tries++ < 15) { setTimeout(next, 200); return; }
-    location.href = link ? link.href : "https://app.slack.com/";
+    location.href = link ? link.href : location.origin + "/messages";
   })();
 })();
 "#;
@@ -109,7 +112,7 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
     }
     let handle = app.clone();
     let popup_handle = app.clone();
-    let continued = AtomicBool::new(false);
+    let continued = AtomicU8::new(0);
     let url: Url = SLACK_URL.parse().expect("valid URL");
     let mut builder = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
         .title(crate::i18n::t(
@@ -149,7 +152,8 @@ pub fn open(app: &AppHandle) -> tauri::Result<()> {
             // The "Launching…" page tries to open the official app and then waits.
             // Refuse, and take its "use Slack in your browser" way instead.
             if url.scheme() == "slack" {
-                if !continued.swap(true, Ordering::Relaxed) {
+                if continued.load(Ordering::Relaxed) < 3 {
+                    continued.fetch_add(1, Ordering::Relaxed);
                     let app = handle.clone();
                     tauri::async_runtime::spawn(async move {
                         if let Some(w) = app.get_webview_window(LABEL) {
